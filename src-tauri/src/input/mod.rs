@@ -1,5 +1,6 @@
 //! 键盘输入统计：平台只读钩子 → HID 键位事件 → 按日聚合计数。
 //! 不记录字符、顺序、逐事件时间、应用或窗口内容。
+//! 修改历史：2026-11-30 @v1.2.13 新增；补齐批量落库、退出收尾与失败恢复。
 
 use crate::db::AppDb;
 use chrono::Local;
@@ -116,10 +117,7 @@ impl KeyboardInputManager {
         }
         #[cfg(target_os = "linux")]
         {
-            std::env::var_os("DISPLAY").is_some()
-                && std::env::var("XDG_SESSION_TYPE")
-                    .map(|session| !session.eq_ignore_ascii_case("wayland"))
-                    .unwrap_or(true)
+            linux::session_supported()
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         {

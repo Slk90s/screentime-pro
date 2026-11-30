@@ -227,10 +227,10 @@ body {
   align-items: center;
   gap: 10px;
   max-width: min(560px, calc(100vw - 40px));
-  padding: 12px 16px;
+  padding: 10px 14px;
   background: var(--card);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--success);
+  border-left: 3px solid var(--success);
   border-radius: 10px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
   font-size: 13px;
@@ -242,16 +242,18 @@ body {
   line-height: 1.5;
   word-break: break-word;
 }
+/* 图标**不做实心色块底**（v1.2.13）：原先是 success 色圆形填充 + 白色对勾，
+   左侧已有一条 3px 色条表意，色块属于重复强调，且「圆角色块托白图标」是
+   模板化 AI 界面的典型特征。现只保留线性矢量图标本身，靠 color 区分成/败。 */
 .shot-toast-icon {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 50%;
-  background: var(--success);
-  color: #fff;
-  font-size: 13px;
-  line-height: 20px;
-  text-align: center;
+  background: transparent;
+  color: var(--success);
 }
 /* 错误变体：截图失败（如 macOS 缺「屏幕录制」权限）→ 任何页面可见的全局提示 */
 .shot-toast--error {
@@ -259,7 +261,8 @@ body {
   align-items: flex-start;
 }
 .shot-toast-icon--error {
-  background: var(--danger);
+  background: transparent;
+  color: var(--danger);
 }
 .shot-toast-actions {
   display: flex;

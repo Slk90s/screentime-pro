@@ -168,13 +168,19 @@
             <span class="toggle-slider" />
           </label>
         </div>
-        <p class="field-hint" v-if="keyboardConfig.status === 'ready'">{{ t("settings.keyboardPrivacy") }}</p>
+        <p class="field-hint" v-if="keyboardConfig.status === 'ready'">
+          {{ t("settings.keyboardPrivacy") }}
+          <Tooltip :content="t('settings.keyboardPrivacyDetail')" />
+        </p>
         <p class="field-hint" v-else-if="keyboardConfig.status === 'permission_required'">
           {{ t("settings.keyboardPermission") }}
           <button class="ghost-btn" :disabled="keyboardSaving" @click="retryKeyboardEnable">{{ t("settings.keyboardRetry") }}</button>
         </p>
         <p class="field-hint" v-else-if="keyboardConfig.status === 'unsupported'">{{ t("settings.keyboardUnsupported") }}</p>
-        <p class="field-hint" v-else>{{ t("settings.keyboardPrivacy") }}</p>
+        <p class="field-hint" v-else>
+          {{ t("settings.keyboardPrivacy") }}
+          <Tooltip :content="t('settings.keyboardPrivacyDetail')" />
+        </p>
         <div class="btn-row">
           <button class="ghost-btn" @click="confirmClearKeyboard">{{ t("settings.keyboardClear") }}</button>
         </div>
@@ -294,7 +300,8 @@
             />
           </div>
           <p class="field-hint platform-note">
-            {{ glassHint }}
+            {{ glassShortHint }}
+            <Tooltip v-if="glassSupported" :content="glassHint" />
           </p>
         </div>
 
@@ -317,7 +324,10 @@
               </span>
             </label>
           </div>
-          <p id="network-probe-hint" class="field-hint">{{ networkProbeHintText }}</p>
+          <p id="network-probe-hint" class="field-hint">
+            {{ networkProbeLoadFailed ? networkProbeHintText : t("settings.networkProbeShort") }}
+            <Tooltip :content="t('settings.networkProbeHint')" />
+          </p>
 
           <div class="form-row row between network-public-ip-row">
             <label>{{ t("settings.networkPublicIpEnabled") }}</label>
@@ -337,7 +347,8 @@
             </label>
           </div>
           <p id="network-public-ip-hint" class="field-hint network-public-ip-hint">
-            {{ t("settings.networkPublicIpHint") }}
+            {{ t("settings.networkPublicIpShort") }}
+            <Tooltip :content="t('settings.networkPublicIpHint')" />
           </p>
         </div>
       </div>
@@ -1147,6 +1158,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import Modal from "../components/Modal.vue";
 import AppIcon from "../components/AppIcon.vue";
 import RulesView from "./Rules.vue";
+import Tooltip from "../components/Tooltip.vue";
 import { tracker, isTauri } from "../api/tracker";
 // v1.2.11：应用内自动升级（Windows / AppImage 启用；macOS / deb / rpm 由后端判为不支持）
 import * as appUpdate from "../api/appUpdate";
@@ -1750,6 +1762,10 @@ const glassHint = computed(() => {
   if (!glassSupported.value) return t("settings.statusBarGlassUnsupported");
   if (glassTier.value === "acrylic") return t("settings.statusBarGlassWindows");
   return t("settings.statusBarGlassHint");
+});
+const glassShortHint = computed(() => {
+  if (!glassSupported.value) return t("settings.statusBarGlassUnsupported");
+  return t(glassTier.value === "acrylic" ? "settings.statusBarGlassShortWindows" : "settings.statusBarGlassShortSystem");
 });
 
 // ── v1.2.7：修「进设置页立刻点状态栏开关，会被晚到的加载覆盖」──

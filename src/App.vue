@@ -73,9 +73,10 @@
       <Dashboard />
     </main>
 
-    <!-- v0.8.0：截图完成提示（剪贴板优先，故文案强调「直接粘贴」；落盘则补一句已保存） -->
+    <!-- v0.8.0：截图完成提示（剪贴板优先，故文案强调「直接粘贴」；落盘则补一句已保存）。
+         v1.2.13：图标由实心色块改为 AppIcon 线性矢量，见 style.css `.shot-toast-icon` 注释。 -->
     <div v-if="shotToast" class="shot-toast">
-      <span class="shot-toast-icon">✓</span>
+      <span class="shot-toast-icon"><AppIcon name="checkCircle" :size="17" /></span>
       <span class="shot-toast-msg">{{ shotToast }}</span>
     </div>
 
@@ -84,7 +85,7 @@
          v0.9.4：权限类失败**不再走这条 toast**（改由下方紧凑授权弹窗引导），
          这里只剩非权限类错误（引擎/磁盘等），因此不再需要动作按钮。 -->
     <div v-if="shotError" class="shot-toast shot-toast--error" role="alert">
-      <span class="shot-toast-icon shot-toast-icon--error">!</span>
+      <span class="shot-toast-icon shot-toast-icon--error"><AppIcon name="warning" :size="17" /></span>
       <span class="shot-toast-msg">{{ shotError }}</span>
       <button class="shot-toast-close" @click="shotError = null" :title="t('app.dismissTip')"><AppIcon name="x" /></button>
     </div>

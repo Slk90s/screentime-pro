@@ -1,4 +1,5 @@
 //! Windows 低级键盘钩子：只产生 USB HID keyboard usage ID，不读取字符或上下文。
+//! 修改历史：2026-11-30 @v1.2.13 新增。
 
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};

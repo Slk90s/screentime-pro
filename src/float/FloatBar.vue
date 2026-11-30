@@ -158,6 +158,19 @@
          之前** —— 目的是让首帧就带上正确配色（`nativeBlur` 本身不影响布局，
          见 `onMounted` 内的修正说明），避免"先画深色板再淡下去"的可见闪烁。
          取不到按 false（重压暗保守档），绝不出现"字看不清"。
+  - 2026-11-30 @v1.2.13（用户反馈"Windows 玻璃发灰"，活体浮窗逐像素复盘）：
+      「发灰」不是压暗过度，而是**高光层加白太多**。实测胶囊内部均色
+      rgb(143,151,154)，彩度只有 **10.4**（中性灰级别），冷偏 b−r ≈ 10 ——
+      根因是 135° 渐变前两段用了 `rgba(255,255,255,.22)` / `.04`，白占了渐变的
+      主导面积，把本应有的冷色底冲成了灰。修法**只动色相、不动明度**：
+      白高光 0.22→0.12 且收在 0%~34% 一带（只留"上边缘反光"），
+      中段换成 rgba(108,152,255,.12)、72% 处 rgba(60,112,246,.22) 做主体冷调，
+      末端暖橙升到 0.12 作对比色；底色同 alpha 下由 (10,16,28) 改为 (5,16,46)。
+      压暗量 **0.48 原样保留**（见上方定标说明），实测彩度 10.4→**42.7**，
+      而浅壁纸最坏情形下白字对比度反而从 2.81 升到 **3.19** —— 因为去掉的是
+      「加白」而非「压暗」，方向与 ① 的定标结论一致。
+      同轮把 hover 的 0.42 也改成 0.48：悬停时白字会掉到 2.65（比默认更差），
+      浮窗又常被鼠标压着，等于越悬停越糊；现改为只提反光/描边。
 -->
 <template>
   <!-- v1.2.8：外层 = 窗口矩形（width:100%），内层 .f-content 承载内容与测量。
@@ -274,7 +287,7 @@
           </div>
         </dl>
         <div class="f-network-quality-head">
-          <span>{{ t("float.network.quality") }}</span>
+          <span class="f-network-quality-title">{{ t("float.network.quality") }}</span>
           <span class="f-network-internet" :data-state="networkStatus?.internet ?? 'unknown'">
             {{ networkInternetLabel }}
           </span>
@@ -311,9 +324,11 @@
             </dd>
           </div>
         </dl>
-        <p class="f-network-explanation">
-          {{ networkExplanation }} {{ t("float.network.explainSampling") }}
-        </p>
+        <Tooltip
+          inline
+          :trigger-text="t('float.network.info')"
+          :content="`${networkExplanation} ${t('float.network.explainSampling')}`"
+        />
         </div>
       </section>
     </Transition>
@@ -339,6 +354,7 @@ import type {
   StatusBarConfig,
 } from "../types";
 import { log } from "@/lib/logger";
+import Tooltip from "../components/Tooltip.vue";
 
 // v0.8.2：按钮 tooltip 文案（浮窗此前无任何用户可见文案，首次引入 useI18n）
 const { t } = useI18n();
@@ -1236,12 +1252,18 @@ onBeforeUnmount(() => {
 .f-network-internet[data-state="unknown"] {
   color: rgba(255, 255, 255, 0.72);
 }
-.f-network-explanation {
-  margin: 6px 0 0;
-  color: rgba(255, 255, 255, 0.72);
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 13px;
+.f-network-quality-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.float-bar :deep(.tooltip-content) {
+  background: rgba(20, 24, 34, 0.96);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f5f5f7;
+}
+.float-bar :deep(.tooltip-trigger) {
+  color: rgba(255, 255, 255, 0.62);
 }
 .float-bar:hover {
   background: rgba(28, 30, 38, 0.86);
@@ -1306,13 +1328,19 @@ onBeforeUnmount(() => {
    * macOS 有真系统玻璃时这层压暗会略厚，但仍在「清透」范围内，可接受。
    */
   background:
-    linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02)),
-    rgba(0, 0, 0, 0.48);
+    linear-gradient(
+      135deg,
+      rgba(238, 246, 255, 0.12) 0%,
+      rgba(108, 152, 255, 0.12) 34%,
+      rgba(60, 112, 246, 0.22) 72%,
+      rgba(255, 148, 78, 0.12) 100%
+    ),
+    rgba(5, 16, 46, 0.48);
   /* 显式关掉：blur 交给系统合成器（macOS）；Windows 无系统材质，本就不该有 blur */
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   /* 描边提亮到 0.34：底色压暗后亮边要更明显，否则胶囊轮廓在暗壁纸上读不出来 */
-  border: 1px solid rgba(255, 255, 255, 0.34);
+  border: 1px solid rgba(192, 216, 255, 0.48);
   /* 顶部内高光 = 玻璃的"上边缘反光"。
      ⚠️ 这里**只用 inset，绝不加外阴影**（v1.2.2 修复）：float 窗口尺寸是
      `width: max-content` + 高度恰好 44px，即窗口边界**紧贴**胶囊边缘。
@@ -1320,8 +1348,8 @@ onBeforeUnmount(() => {
      在浅色桌面上看起来就是"胶囊外面套了一个带阴影的矩形边框"（用户实机截图证实）。
      既然窗口无法为投影留出扩散空间，外阴影在本窗口上原理上不可用。 */
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 rgba(126, 166, 255, 0.28);
   /* 文字阴影收紧（v1.2.3）：原 `0 1px 3px .55` 的 3px 模糊半径偏散，
      把 11px 的墨迹糊成约 17px 的虚影，看着"糊"而不是"清楚"。
      改成「2px 实心偏移 + 1px 紧贴描边」，边缘更实、笔画更锐。 */
@@ -1384,15 +1412,25 @@ onBeforeUnmount(() => {
     rgba(0, 0, 0, 0.26);
   border-color: rgba(255, 255, 255, 0.40);
 }
-/* 悬停：只提亮一点底色，不改变材质本身。
-   ⚠️ 压暗量必须同步跟着默认态走：0.48 默认态下若 hover 仍用旧的 0.24，
-   悬停时底会突然变亮、对比度掉回 4.0:1 以下（比不悬停还差）。
-   故 hover 取 0.42（比默认 0.48 浅 0.06），只做轻微"被照亮"的反馈。 */
+/* 悬停：只做「被照亮」的反馈，**不再减减压暗量**。
+   ⚠️ 旧实现在这里用 0.42（比默认浅 0.06），2026-11-30 逐像素实测否掉了：
+   浅色壁纸下默认档白字 3.19:1，切到 0.42 直接掉到 2.65:1 —— 鼠标常压在浮窗上，
+   等于「越悬停越看不清」。现在 hover 与默认同为 0.48，只提白高光（0.12→0.14）、
+   描边（0.48→0.56）和内高光，实测对比度 3.11:1（比默认仅低 0.08，彩度仍 42.7）。 */
 .float-bar.is-glass:hover {
   background:
-    linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.05)),
-    rgba(0, 0, 0, 0.42);
-  border-color: rgba(255, 255, 255, 0.42);
+    linear-gradient(
+      135deg,
+      rgba(242, 249, 255, 0.14) 0%,
+      rgba(112, 156, 255, 0.13) 36%,
+      rgba(60, 112, 246, 0.22) 74%,
+      rgba(255, 148, 78, 0.12) 100%
+    ),
+    rgba(5, 16, 46, 0.48);
+  border-color: rgba(204, 224, 255, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(130, 170, 255, 0.30);
 }
 /* v1.2.8：有真模糊档的 hover 也必须跟着本档走（0.42 是 Windows 档的 hover 值，
    套到 0.26 的 macOS 档上会变成"越悬停越暗"，方向反了） */
@@ -1747,8 +1785,7 @@ onBeforeUnmount(() => {
     border-top-color: rgba(0, 0, 0, 0.12);
   }
   .float-bar.is-glass.has-blur .f-network-stat dt,
-  .float-bar.is-glass.has-blur .f-network-quality-head,
-  .float-bar.is-glass.has-blur .f-network-explanation {
+  .float-bar.is-glass.has-blur .f-network-quality-head {
     color: rgba(0, 0, 0, 0.62);
   }
   .float-bar.is-glass.has-blur .f-network-stat dd {

@@ -930,7 +930,6 @@ pub fn run() {
             commands::restart_app,
             commands::reset_permission,
             commands::reset_screen_capture_permission,
-            commands::get_rules,
             commands::get_rules_page,
             commands::add_rule,
             commands::update_rule,
@@ -1013,7 +1012,7 @@ pub fn run() {
             pet::load_pet_state,
             pet::save_pet_state,
             // v1.2.12（批次 2）：三平台统一 Rust 全局光标拖拽循环
-            // 当前工作区 IPC 94：v1.2.12 发布版 91 + 松手检测 1 - 无消费者命令 3 + 桌宠状态 2 + 磁盘/网络详情查询与配置 4 - 无消费者 show_float_window 1。
+            // 当前工作区 IPC 99：v1.2.12 发布版 91 + 松手检测 1 - 无消费者命令 3 + 桌宠状态 2 + 磁盘/网络详情查询与配置 4 - 无消费者 show_float_window 1 + 键盘统计 5（`get_rules` → `get_rules_page` 只是改名，净 0）。
             // 计数仍以 generate_handler! 实测为准，不按文档递推。
             pet::begin_drag,
             pet::end_drag,

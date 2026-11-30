@@ -28,6 +28,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_app_date ON sessions(app_id, date);
 CREATE INDEX IF NOT EXISTS idx_sessions_date ON sessions(date);
 
 -- 键盘输入按设备、自然日、虚拟键码聚合；只存次数，不记录按键顺序或文本。
+-- updated_at 供导入合并取「较新快照」；本表建表前的旧库由 db/mod.rs::migrate() ALTER 增补同名列。
 CREATE TABLE IF NOT EXISTS key_usage_daily (
   device     TEXT NOT NULL,
   date       TEXT NOT NULL,

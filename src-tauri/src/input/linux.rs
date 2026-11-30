@@ -2,6 +2,7 @@
 //!
 //! 使用 RECORD 扩展，只读取核心 KeyPress/KeyRelease 的 keycode，并转换为
 //! USB HID keyboard usage ID；不读取字符、窗口或应用信息。Wayland 明确降级为不支持。
+//! 修改历史：2026-11-30 @v1.2.13 新增；补 X11 自动重复与 Xwayland 会话判定。
 
 use std::collections::HashSet;
 use std::env;
@@ -74,7 +75,12 @@ impl Drop for InputHookHandle {
 pub(crate) fn spawn(callback: KeyCallback) -> Result<InputHookHandle, String> {
     let display = env::var("DISPLAY").ok();
     let session_type = env::var("XDG_SESSION_TYPE").ok();
-    check_x11_session(display.as_deref(), session_type.as_deref())?;
+    let wayland_display = env::var("WAYLAND_DISPLAY").ok();
+    check_x11_session(
+        display.as_deref(),
+        session_type.as_deref(),
+        wayland_display.as_deref(),
+    )?;
 
     // RECORD 协议要求控制与数据使用不同连接：读取线程会阻塞在 EnableContext。
     let (control, _) =
@@ -145,10 +151,18 @@ pub(crate) fn spawn(callback: KeyCallback) -> Result<InputHookHandle, String> {
     }
 }
 
-fn check_x11_session(display: Option<&str>, session_type: Option<&str>) -> Result<(), String> {
+fn check_x11_session(
+    display: Option<&str>,
+    session_type: Option<&str>,
+    wayland_display: Option<&str>,
+) -> Result<(), String> {
     if session_type
         .map(|value| value.trim().eq_ignore_ascii_case("wayland"))
         .unwrap_or(false)
+        || (session_type.is_none()
+            && wayland_display
+                .map(str::trim)
+                .is_some_and(|v| !v.is_empty()))
     {
         return Err(WAYLAND_ERROR.to_string());
     }
@@ -156,6 +170,15 @@ fn check_x11_session(display: Option<&str>, session_type: Option<&str>) -> Resul
         return Err("unsupported: 未检测到 X11 DISPLAY".to_string());
     }
     Ok(())
+}
+
+pub(crate) fn session_supported() -> bool {
+    check_x11_session(
+        env::var("DISPLAY").ok().as_deref(),
+        env::var("XDG_SESSION_TYPE").ok().as_deref(),
+        env::var("WAYLAND_DISPLAY").ok().as_deref(),
+    )
+    .is_ok()
 }
 
 fn free_record_context(control: &RustConnection, context: record::Context) {
@@ -240,6 +263,7 @@ fn dispatch_record_data(data: &[u8], pressed: &mut PressedState, callback: &KeyC
         let event = KeyEvent {
             kind,
             keycode: packet[1],
+            time: u32::from_le_bytes([packet[4], packet[5], packet[6], packet[7]]),
         };
         if let Some(usage) = pressed.process(event) {
             // 外部回调 panic 不应终止采集线程或造成资源泄漏。
@@ -258,17 +282,25 @@ enum KeyEventKind {
 struct KeyEvent {
     kind: KeyEventKind,
     keycode: u8,
+    time: u32,
 }
 
 #[derive(Default)]
 struct PressedState {
     pressed: HashSet<u8>,
+    last_release: Option<(u8, u32)>,
 }
 
 impl PressedState {
     fn process(&mut self, event: KeyEvent) -> Option<i32> {
         match event.kind {
             KeyEventKind::Down => {
+                // X11 自动重复是同一毫秒的 Release + Press；此时不得重新计数。
+                if let Some((keycode, time)) = self.last_release.take() {
+                    if keycode == event.keycode && time == event.time {
+                        return None;
+                    }
+                }
                 if !self.pressed.insert(event.keycode) {
                     return None;
                 }
@@ -276,6 +308,7 @@ impl PressedState {
             }
             KeyEventKind::Up => {
                 self.pressed.remove(&event.keycode);
+                self.last_release = Some((event.keycode, event.time));
                 None
             }
         }
@@ -416,7 +449,19 @@ mod tests {
     use std::sync::Mutex;
 
     fn event(kind: KeyEventKind, keycode: u8) -> KeyEvent {
-        KeyEvent { kind, keycode }
+        KeyEvent {
+            kind,
+            keycode,
+            time: 0,
+        }
+    }
+
+    fn event_at(kind: KeyEventKind, keycode: u8, time: u32) -> KeyEvent {
+        KeyEvent {
+            kind,
+            keycode,
+            time,
+        }
     }
 
     fn down(keycode: u8) -> KeyEvent {
@@ -430,21 +475,26 @@ mod tests {
     #[test]
     fn wayland_is_rejected_even_when_xwayland_display_exists() {
         assert_eq!(
-            check_x11_session(Some(":0"), Some("wayland")),
+            check_x11_session(Some(":0"), Some("wayland"), None),
             Err(WAYLAND_ERROR.to_string())
         );
         assert_eq!(
-            check_x11_session(None, Some(" Wayland ")),
+            check_x11_session(None, Some(" Wayland "), None),
             Err(WAYLAND_ERROR.to_string())
         );
+        assert_eq!(
+            check_x11_session(Some(":0"), None, Some("wayland-0")),
+            Err(WAYLAND_ERROR.to_string())
+        );
+        assert!(check_x11_session(Some(":0"), Some("x11"), Some("wayland-0")).is_ok());
     }
 
     #[test]
     fn x11_requires_a_display() {
-        assert!(check_x11_session(Some(":0"), Some("x11")).is_ok());
-        assert!(check_x11_session(Some(":1"), None).is_ok());
-        assert!(check_x11_session(None, Some("x11")).is_err());
-        assert!(check_x11_session(Some("  "), Some("x11")).is_err());
+        assert!(check_x11_session(Some(":0"), Some("x11"), None).is_ok());
+        assert!(check_x11_session(Some(":1"), None, None).is_ok());
+        assert!(check_x11_session(None, Some("x11"), None).is_err());
+        assert!(check_x11_session(Some("  "), Some("x11"), None).is_err());
     }
 
     #[test]
@@ -511,21 +561,54 @@ mod tests {
     }
 
     #[test]
+    fn x11_release_press_with_the_same_timestamp_is_auto_repeat() {
+        let mut state = PressedState::default();
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 38, 100)),
+            Some(0x04)
+        );
+        for _ in 0..3 {
+            assert_eq!(state.process(event_at(KeyEventKind::Up, 38, 100)), None);
+            assert_eq!(state.process(event_at(KeyEventKind::Down, 38, 100)), None);
+        }
+        assert_eq!(state.process(event_at(KeyEventKind::Up, 38, 100)), None);
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 38, 101)),
+            Some(0x04)
+        );
+    }
+
+    #[test]
     fn release_allows_a_new_press_to_count() {
         let mut state = PressedState::default();
-        assert_eq!(state.process(down(38)), Some(0x04));
-        assert_eq!(state.process(up(38)), None);
-        assert_eq!(state.process(down(38)), Some(0x04));
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 38, 1)),
+            Some(0x04)
+        );
+        assert_eq!(state.process(event_at(KeyEventKind::Up, 38, 1)), None);
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 38, 2)),
+            Some(0x04)
+        );
     }
 
     #[test]
     fn different_keys_have_independent_pressed_state() {
         let mut state = PressedState::default();
-        assert_eq!(state.process(down(38)), Some(0x04));
-        assert_eq!(state.process(down(39)), Some(0x16));
-        assert_eq!(state.process(up(38)), None);
-        assert_eq!(state.process(down(39)), None);
-        assert_eq!(state.process(down(38)), Some(0x04));
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 38, 1)),
+            Some(0x04)
+        );
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 39, 1)),
+            Some(0x16)
+        );
+        assert_eq!(state.process(event_at(KeyEventKind::Up, 38, 2)), None);
+        assert_eq!(state.process(event_at(KeyEventKind::Down, 39, 2)), None);
+        assert_eq!(
+            state.process(event_at(KeyEventKind::Down, 38, 3)),
+            Some(0x04)
+        );
     }
 
     #[test]

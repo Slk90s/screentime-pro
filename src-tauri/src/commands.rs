@@ -596,6 +596,10 @@ pub fn get_keyboard_summary(
             top_key: None,
         });
     }
+    state
+        .keyboard_input
+        .flush()
+        .map_err(|error| format!("刷新键盘计数失败: {error}"))?;
     let (total_count, daily_average, top_key) = state
         .db
         .keyboard_summary(days, &date, &device)
@@ -621,6 +625,12 @@ pub fn get_keyboard_stats(
     let prev_from = display_date(ranges.prev.display_from);
     let prev_to = display_date(ranges.prev.display_to);
     let status = keyboard_status(&state);
+    if status == "ready" {
+        state
+            .keyboard_input
+            .flush()
+            .map_err(|error| format!("刷新键盘计数失败: {error}"))?;
+    }
     let (daily, keys, total_count, prev_total_count) = if status == "ready" {
         let (daily, keys, total_count) = state
             .db
@@ -1101,11 +1111,6 @@ pub fn reset_permission(pane: Option<String>) -> Result<String, String> {
 #[tauri::command]
 pub fn reset_screen_capture_permission() -> Result<String, String> {
     reset_permission(Some("screen_capture".to_string()))
-}
-
-#[tauri::command]
-pub fn get_rules(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<RuleOut>, String> {
-    state.db.get_rules_out().map_err(|e| e.to_string())
 }
 
 /// 分类规则管理页的真实数据库搜索分页；排序白名单在 IPC 边界再次校验。

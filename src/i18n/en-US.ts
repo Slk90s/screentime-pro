@@ -15,6 +15,7 @@ export default {
     // v1.2.11：与 zh-CN 同步补齐这两个一直在被调用的 key。
     error: "Error",
     loading: "Loading…",
+    moreInfo: "More information",
   },
   nav: {
     stats: "Overview",
@@ -362,6 +363,11 @@ export default {
     networkProbeHint: "Off by default. When enabled, active HTTPS probes measure latency, jitter, and failure rate. Link, medium, band, and local IP do not require it; public IP/region lookup is controlled separately below.",
     networkPublicIpEnabled: "Public IP / region",
     networkPublicIpHint: "Off by default and independent of quality probing. When enabled, the app makes HTTPS requests to the third-party service ipinfo.io to fetch your public IP and approximate region. ipinfo.io receives your public IP and normal request metadata; this app does not send usage history. Results are shown only on this device and refreshed about every 5 minutes after success; turning this off stops requests and clears the cached result.",
+    networkPublicIpShort: "Off by default; only fetches public IP and approximate region.",
+    networkProbeShort: "Off by default; probes network quality only when enabled.",
+    keyboardPrivacyDetail: "Only device, date, physical key ID, and count are stored—never text, order, apps, window titles, or per-event times. Data stays local and is included in backups.",
+    statusBarGlassShortWindows: "Windows uses high transparency without background blur.",
+    statusBarGlassShortSystem: "Uses the operating system's glass material and background effects.",
     networkProbeLoadFailed: "Could not load the quality probing and public information settings. Reopen Settings to retry.",
     languageTitle: "Language",
     languageDesc: "Choose interface language, persists after restart",
@@ -597,6 +603,7 @@ export default {
       jitter: "Jitter",
       failure: "HTTPS failure rate",
       packetLoss: "ICMP packet loss",
+      info: "Details",
       linkUp: "Up",
       linkDown: "Down",
       linkUnknown: "Unknown",

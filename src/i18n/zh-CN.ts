@@ -17,6 +17,7 @@ export default {
     // 加载占位），但两侧词表都没建 → 界面直接渲染出 `common.error` 字面量。
     error: "错误",
     loading: "加载中…",
+    moreInfo: "查看详细说明",
   },
   nav: {
     stats: "统计概览",
@@ -345,6 +346,11 @@ export default {
     networkProbeHint: "默认关闭。开启后通过 HTTPS 主动探测延迟、抖动与失败率；链路、介质、频段和本机 IP 无需此开关，公网 IP/地区由下方开关独立控制。",
     networkPublicIpEnabled: "公网 IP / 地区",
     networkPublicIpHint: "默认关闭，独立于网络质量探测。开启后会向第三方服务 ipinfo.io 发起 HTTPS 请求，用于查询公网 IP 和大致地区；ipinfo.io 会接收你的公网 IP 及常规请求元数据，本应用不发送使用记录。结果仅在本机展示，成功后约每 5 分钟刷新；关闭即停止请求并清除缓存。",
+    networkPublicIpShort: "默认关闭，仅查询公网 IP 和大致地区。",
+    networkProbeShort: "默认关闭，仅按需检测网络质量。",
+    keyboardPrivacyDetail: "只保存设备、日期、物理键位和次数；不记录文字、顺序、应用、窗口标题或逐事件时间。数据保存在本机，并随备份导出。",
+    statusBarGlassShortWindows: "Windows 使用高透光效果，不含背景模糊。",
+    statusBarGlassShortSystem: "使用系统提供的玻璃材质与背景效果。",
     networkProbeLoadFailed: "读取网络质量探测和公网信息配置失败，请重新打开设置后重试。",
     languageTitle: "语言",
     languageDesc: "选择界面显示语言，重启后保持",
@@ -576,6 +582,7 @@ export default {
       jitter: "抖动",
       failure: "HTTPS 失败率",
       packetLoss: "ICMP 丢包率",
+      info: "说明",
       linkUp: "已连接",
       linkDown: "已断开",
       linkUnknown: "未知",

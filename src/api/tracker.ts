@@ -23,7 +23,6 @@ import type {
   NetworkStatusOut,
   OverviewOut,
   PermissionStatus,
-  RuleOut,
   RulePageOut,
   KeyboardConfigOut,
   KeyboardStatsOut,
@@ -179,7 +178,6 @@ export const tracker = {
     deviceName: string;
     dataRetentionDays: number;
   }) => call<boolean>("save_settings", s),
-  rules: () => call<RuleOut[]>("get_rules"),
   rulesPage: (input: {
     keyword: string;
     page: number;

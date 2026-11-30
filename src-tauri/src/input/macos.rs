@@ -1,4 +1,5 @@
 //! macOS 键盘事件监听：只产生 USB HID keyboard usage ID，不读取字符或上下文。
+//! 修改历史：2026-11-30 @v1.2.13 新增；补 FlagsChanged 修饰键与安全输入边界。
 
 use core_foundation_sys::base::{CFRelease, CFTypeRef};
 use core_foundation_sys::mach_port::{CFMachPortCreateRunLoopSource, CFMachPortRef};
@@ -8,6 +9,7 @@ use core_foundation_sys::runloop::{
     CFRunLoopObserverRef, CFRunLoopRef, CFRunLoopRemoveObserver, CFRunLoopRemoveSource,
     CFRunLoopRun, CFRunLoopSourceRef, CFRunLoopStop, CFRunLoopWakeUp,
 };
+use std::collections::HashSet;
 use std::os::raw::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -18,6 +20,7 @@ use std::thread::{self, JoinHandle};
 const PERMISSION_REQUIRED: &str = "permission_required: 需要输入监听权限";
 
 const CG_EVENT_KEY_DOWN: u32 = 10;
+const CG_EVENT_FLAGS_CHANGED: u32 = 12;
 const CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xffff_fffe;
 const CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xffff_ffff;
 const CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
@@ -26,6 +29,7 @@ const CG_HID_EVENT_TAP: u32 = 0;
 const CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
 const CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
 const CG_EVENT_MASK_KEY_DOWN: u64 = 1_u64 << CG_EVENT_KEY_DOWN;
+const CG_EVENT_MASK_FLAGS_CHANGED: u64 = 1_u64 << CG_EVENT_FLAGS_CHANGED;
 
 type KeyCallback = Arc<dyn Fn(i32) + Send + Sync>;
 type CGEventRef = *mut c_void;
@@ -53,6 +57,7 @@ extern "C" {
     ) -> CFMachPortRef;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+    fn CGEventGetFlags(event: CGEventRef) -> u64;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -154,6 +159,7 @@ fn join_hook_thread(thread: JoinHandle<()>) {
 struct EventContext {
     callback: KeyCallback,
     run_loop: CFRunLoopRef, // CFRunLoopGetCurrent 的借用，不拥有、不释放。
+    modifiers_pressed: Mutex<HashSet<i64>>,
 }
 
 struct StartupSignal {
@@ -236,7 +242,11 @@ fn hook_thread_main(
     }
 
     // Box 提供稳定地址；声明早于 resources，保证其比 tap/source/observer 后释放。
-    let callback_context = Box::new(EventContext { callback, run_loop });
+    let callback_context = Box::new(EventContext {
+        callback,
+        run_loop,
+        modifiers_pressed: Mutex::new(HashSet::new()),
+    });
     let callback_context_ptr = &*callback_context as *const EventContext as *mut c_void;
     // SAFETY: HID 位置、头部插入和 ListenOnly 均为合法常量；掩码只含 KeyDown。
     // callback_context_ptr 指向的 Box 会一直存活到 RunLoop 和 tap 清理之后。
@@ -245,7 +255,7 @@ fn hook_thread_main(
             CG_HID_EVENT_TAP,
             CG_HEAD_INSERT_EVENT_TAP,
             CG_EVENT_TAP_OPTION_LISTEN_ONLY,
-            CG_EVENT_MASK_KEY_DOWN,
+            CG_EVENT_MASK_KEY_DOWN | CG_EVENT_MASK_FLAGS_CHANGED,
             Some(event_tap_callback),
             callback_context_ptr,
         )
@@ -393,7 +403,10 @@ unsafe extern "C" fn event_tap_callback(
         return event;
     }
 
-    if event_type != CG_EVENT_KEY_DOWN || event.is_null() || user_info.is_null() {
+    if (event_type != CG_EVENT_KEY_DOWN && event_type != CG_EVENT_FLAGS_CHANGED)
+        || event.is_null()
+        || user_info.is_null()
+    {
         return event;
     }
 
@@ -401,7 +414,9 @@ unsafe extern "C" fn event_tap_callback(
     if IsSecureEventInputEnabled() {
         return event;
     }
-    if CGEventGetIntegerValueField(event, CG_KEYBOARD_EVENT_AUTOREPEAT) != 0 {
+    if event_type == CG_EVENT_KEY_DOWN
+        && CGEventGetIntegerValueField(event, CG_KEYBOARD_EVENT_AUTOREPEAT) != 0
+    {
         return event;
     }
 
@@ -410,7 +425,13 @@ unsafe extern "C" fn event_tap_callback(
         return event;
     };
     // SAFETY: user_info 指向 hook_thread_main 中存活到 tap 清理之后的 EventContext。
-    let callback = Arc::clone(&(*(user_info as *const EventContext)).callback);
+    let context = &*(user_info as *const EventContext);
+    if event_type == CG_EVENT_FLAGS_CHANGED
+        && !modifier_is_new_press(context, keycode, CGEventGetFlags(event))
+    {
+        return event;
+    }
+    let callback = Arc::clone(&context.callback);
     // 外部回调 panic 不得穿过 CoreGraphics FFI 边界。
     if catch_unwind(AssertUnwindSafe(move || callback(usage))).is_err() {
         tracing::warn!("macOS 键盘事件回调发生 panic，已隔离");
@@ -418,6 +439,34 @@ unsafe extern "C" fn event_tap_callback(
 
     // event 是 CoreGraphics 借用的对象，listen-only 模式原样返回，不 retain/release。
     event
+}
+
+/// FlagsChanged 覆盖 Shift/Ctrl/Option/Command/CapsLock；只在新按下时计数。
+fn modifier_is_new_press(context: &EventContext, keycode: i64, flags: u64) -> bool {
+    let mask = match keycode {
+        0x38 | 0x3c => 1_u64 << 17, // Shift
+        0x3b | 0x3e => 1_u64 << 18, // Control
+        0x3a | 0x3d => 1_u64 << 19, // Option
+        0x37 | 0x36 => 1_u64 << 20, // Command
+        0x39 => 1_u64 << 16,        // CapsLock
+        _ => return false,
+    };
+    let mut pressed = context
+        .modifiers_pressed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if flags & mask != 0 {
+        if pressed.insert(keycode) {
+            return true;
+        }
+        // 另一侧修饰键先释放时共享 flag 仍置位；把本 keycode 清掉，
+        // 避免左/右修饰键在序列操作后残留并永久停止计数。
+        pressed.remove(&keycode);
+        false
+    } else {
+        pressed.remove(&keycode);
+        false
+    }
 }
 
 /// 将 macOS 硬件虚拟键码映射到 USB HID keyboard usage page 0x07。
@@ -556,7 +605,7 @@ fn mac_keycode_to_hid(keycode: i64) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::mac_keycode_to_hid;
+    use super::*;
 
     #[test]
     fn letters_digits_and_punctuation_use_physical_positions() {
@@ -632,5 +681,33 @@ mod tests {
         assert_eq!(mac_keycode_to_hid(0x34), None, "unknown");
         assert_eq!(mac_keycode_to_hid(-1), None);
         assert_eq!(mac_keycode_to_hid(0x100), None);
+    }
+
+    #[test]
+    fn flags_changed_counts_modifier_press_but_not_release_or_repeat() {
+        let context = EventContext {
+            callback: Arc::new(|_| {}),
+            run_loop: ptr::null_mut(),
+            modifiers_pressed: Mutex::new(HashSet::new()),
+        };
+        assert!(modifier_is_new_press(&context, 0x38, 1 << 17));
+        assert!(!modifier_is_new_press(&context, 0x38, 1 << 17));
+        assert!(!modifier_is_new_press(&context, 0x38, 0));
+        assert!(modifier_is_new_press(&context, 0x38, 1 << 17));
+        assert!(!modifier_is_new_press(&context, 0x00, 0));
+    }
+
+    #[test]
+    fn left_and_right_modifiers_release_independently() {
+        let context = EventContext {
+            callback: Arc::new(|_| {}),
+            run_loop: ptr::null_mut(),
+            modifiers_pressed: Mutex::new(HashSet::new()),
+        };
+        assert!(modifier_is_new_press(&context, 0x38, 1 << 17));
+        assert!(modifier_is_new_press(&context, 0x3c, 1 << 17));
+        assert!(!modifier_is_new_press(&context, 0x38, 1 << 17));
+        assert!(!modifier_is_new_press(&context, 0x3c, 0));
+        assert!(modifier_is_new_press(&context, 0x38, 1 << 17));
     }
 }

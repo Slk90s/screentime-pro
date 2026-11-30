@@ -232,14 +232,9 @@ async function loadKeyboardSummary(input: { days: number; date: string; dev: str
     const nextKeyboard = await tracker.keyboardSummary(input.days, input.date, input.dev);
     if (generation !== detailsRequestGeneration) return;
     keyboardSummary.value = nextKeyboard;
-  } catch {
+  } catch (error) {
     if (generation === detailsRequestGeneration) {
-      keyboardSummary.value = {
-        status: "unsupported",
-        total_count: 0,
-        daily_average: 0,
-        top_key: null,
-      };
+      log.warn("[Dashboard] 键盘摘要刷新失败，保留上次状态", error);
     }
   } finally {
     if (generation === detailsRequestGeneration) keyboardLoading.value = false;
@@ -321,6 +316,7 @@ const updateBanner = ref<AutoUpdateInfo | null>(null);
 let updateTimer: ReturnType<typeof setTimeout> | null = null;
 /** v1.2.10：周期复查定时器句柄（见 onMounted 内说明） */
 let updateInterval: ReturnType<typeof setInterval> | null = null;
+let keyboardRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
  * 自动检查的启动延时（毫秒）。等首屏数据和图表都画完再发请求，避免和首屏抢带宽/主线程。
@@ -393,6 +389,16 @@ onMounted(() => {
   updateTimer = setTimeout(checkUpdateSilently, UPDATE_FIRST_DELAY_MS);
   updateInterval = setInterval(checkUpdateSilently, UPDATE_RECHECK_INTERVAL_MS);
   window.addEventListener("keyboard-stats-changed", onKeyboardStatsChanged);
+  keyboardRefreshTimer = setInterval(() => {
+    if (
+      tab.value === "stats" &&
+      keyboardSummary.value.status === "ready" &&
+      !keyboardLoading.value &&
+      document.visibilityState === "visible"
+    ) {
+      void loadKeyboardSummary({ days: range.value, date: selectedDate.value, dev: device.value });
+    }
+  }, 1000);
 });
 // 卸载时清掉定时器：否则用户 15s 内切走或关窗后，回调仍会打一次 IPC
 onBeforeUnmount(() => {
@@ -407,6 +413,10 @@ onBeforeUnmount(() => {
     updateInterval = null;
   }
   window.removeEventListener("keyboard-stats-changed", onKeyboardStatsChanged);
+  if (keyboardRefreshTimer) {
+    clearInterval(keyboardRefreshTimer);
+    keyboardRefreshTimer = null;
+  }
 });
 // 切换时间范围或设备时重新拉取概览数据
 watch([range, device], () => {

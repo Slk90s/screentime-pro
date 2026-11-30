@@ -6,6 +6,9 @@
   本文件为文档无 SemVer 版本号，版本声明跟随 tauri.conf.json）
 
 修改历史：
+  - 2026-11-30 @v1.2.13: 新增 - 键盘输入统计（`key_usage_daily` + 5 条 IPC，默认关闭、只存 HID 键位次数）、
+    趋势页键盘热力子页、规则迁入设置并改服务端搜索分页（`get_rules` → `get_rules_page`，净 0）；
+    §5 命令表补键盘行并按 `generate_handler!` 实测把 IPC 94 → **99**。
   - 2026-11-04 @v1.2.13: 新增 - 桌宠状态 SQLite、多盘、窗口 conf 单源与当前 IPC 94；同步发布候选说明。
   - 2026-10-30 @v1.2.13: 修复 - 网络采样统一硬件优先/虚拟兜底与各接口独立差分，消除 VPN 重复计数和拓扑尖峰。
   - 2026-10-30 @v1.2.13: 修复 - 导出死锁、计时、Linux 采集、macOS 泄漏、截图提交与前端并发竞态；新增独立磁盘查询。
@@ -354,7 +357,7 @@ PetSkinRenderer.watchEffect → skinTick++
 
 ---
 
-## 5. IPC 契约（当前工作区 94 个命令；v1.2.12 发布版 91 个）
+## 5. IPC 契约（当前工作区 99 个命令；v1.2.12 发布版 91 个）
 
 Rust 端在 `commands.rs` / `pet/` 定义，**在 `lib.rs` 的 `generate_handler!` 注册**；前端通过 `src/api/*` 调用。**改 IPC 必须同时改两端，并记得注册。**
 
@@ -364,7 +367,7 @@ Rust 端在 `commands.rs` / `pet/` 定义，**在 `lib.rs` 的 `generate_handler
 | 实时 | `get_current_foreground` | 当前前台应用（v0.5→v0.6.1 字段名 bug 已修） |
 | 数据 | `get_overview` / `get_daily_summaries` / `get_daily_categories` / `get_month_summary` / `get_hourly_buckets` / `get_app_ranking` | Dashboard / Trends 用 |
 | 趋势 | `get_trends` | 周 / 月同比 |
-| 规则 | `get_rules` / `add_rule` / `update_rule` / `delete_rule` / `reclassify_all` | 归类规则 CRUD + 一键重算历史 |
+| 规则 | `get_rules_page` / `add_rule` / `update_rule` / `delete_rule` / `reclassify_all` | 归类规则搜索分页 + CRUD + 一键重算历史 |
 | 分类 | `get_categories` | 分类字典 |
 | 设置 | `get_settings` / `save_settings` | 通用配置与空闲阈值（阈值在 SettingsOut 内，无独立 IPC） |
 | 自启 | `set_autostart` / `get_autostart_pref` | 开机自启 |
@@ -376,6 +379,7 @@ Rust 端在 `commands.rs` / `pet/` 定义，**在 `lib.rs` 的 `generate_handler
 | 桌宠拖拽（`pet::drag`，**v1.2.12**） | `begin_drag` / `end_drag` | 三平台统一的 **Rust 侧拖拽循环**：`begin_drag{grabDx,grabDy}` 记抓取偏移并起 8ms 循环（读全局光标搬窗），`end_drag` 停循环并回传**最终逻辑位置**（前端据此写持久化）。<br>⚠️ `end_drag` 回的是循环自己记的最后一个目标值，**不是** `outer_position()` 的查询结果 —— `set_position` 异步投递，刚投出去的几帧还没落到 NSWindow，去问会拿到历史值，写进持久化就是「拖完回跳」的老毛病。**入参是 camelCase**（Tauri v2 的 `snake_case` 参数 ↔ JS `grabDx`）。 |
 | 截图（`screenshot::`） | `screenshot_get_config` / `screenshot_set_config` / `screenshot_trigger` / `screenshot_trigger_delayed` / `screenshot_cancel_countdown` / `screenshot_frame` / `take_capture_ready` / `screenshot_commit` / `screenshot_cancel` / `screenshot_list` / `screenshot_delete` / `screenshot_delete_many` / `screenshot_reveal` / `screenshot_thumbnail` / `screenshot_dir` / `screenshot_ocr` / `screenshot_copy_text` / `ocr_engine_info` / `screenshot_permission_status` / `screenshot_request_permission` / `screenshot_open_permission_settings` | 配置、触发/延时、冻结帧、提交/取消、历史、OCR、引擎信息与 macOS 权限，共 **21** 个。`screenshot_commit` 必须携带 `captureSeq` 并通过活动帧校验与 single-flight 锁，过期/重复提交不得产生副作用。 |
 | 系统指标 | `get_system_metrics` / `get_disk_volumes` / `get_network_status` / `get_network_probe_config` / `set_network_probe_config` / `get_status_bar_config` / `set_status_bar_config` | CPU/内存/磁盘/网速与网络详情；磁盘查询不推进网络差分基准，质量探测默认关闭且后台单飞（共 7 个） |
+| 键盘输入（**v1.2.13**） | `get_keyboard_summary` / `get_keyboard_stats` / `get_keyboard_config` / `set_keyboard_enabled` / `clear_keyboard_stats` | 物理按键次数（USB HID usage id 作跨平台键位标识）按 `设备 + 自然日 + 键位` 聚合，**不落文字、顺序、时间戳与应用归属**。默认关闭；查询前先 flush 内存待写桶，所以概览卡与热力图在新按键后 ≤1s 见数（共 5 个）。 |
 | 悬浮指标条（`float_window::`） | `move_float_window` / `resize_float_window` | 位置与尺寸（共 2 个；显隐由 Rust 统一控制，无 show/hide IPC） |
 | 权限 | `check_permissions` / `open_privacy_settings` / `restart_app` / `reset_permission` / `reset_screen_capture_permission` | macOS 辅助功能、屏幕录制、重启与按服务重置（共 5 个）。`check_permissions` 返回 `{ accessibility, screen_capture }`，屏幕录制沿用双信号口径。 |
 | 环境 | `check_webview2` / `open_webview2_download` / `reveal_path` | Windows WebView2 检测等 |

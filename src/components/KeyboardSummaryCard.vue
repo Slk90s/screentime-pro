@@ -1,3 +1,7 @@
+<!--
+  概览键盘摘要卡：只展示当前范围计数与状态，详细趋势和热力图由趋势页承载。
+  修改历史：2026-11-30 @v1.2.13 新增。
+-->
 <template>
   <section class="card keyboard-summary" :class="{ disabled: summary.status !== 'ready' }">
     <template v-if="summary.status === 'ready'">

@@ -39,6 +39,10 @@
 
       <div class="table-wrap" :class="{ loading }">
         <table class="rule-table">
+          <colgroup>
+            <col style="width:10%" /><col style="width:10%" /><col style="width:24%" />
+            <col style="width:16%" /><col style="width:8%" /><col style="width:8%" /><col style="width:24%" />
+          </colgroup>
           <thead>
             <tr>
               <th class="sortable" @click="setSort('field')">{{ t("rules.colField") }}<span class="sort-ind">{{ sortMark("field") }}</span></th>
@@ -147,7 +151,7 @@
 <script setup lang="ts">
 // 分类规则管理界面
 // 功能：
-// 1. 规则增删改查（get_rules / add_rule / update_rule / delete_rule）
+// 1. 规则增删改查（get_rules_page / add_rule / update_rule / delete_rule）
 // 2. 一键按规则重算历史分类（reclassify_all）
 // 注：开机自启开关已移至 Settings.vue，本页只管分类规则。
 // 所有代码均带中文注释，符合项目「新增界面必须加注释」的规范。
@@ -472,12 +476,15 @@ onMounted(loadAll);
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+  table-layout: fixed;
 }
 .rule-table th,
 .rule-table td {
   border-bottom: 1px solid var(--border, #e5e7eb);
   padding: 8px 10px;
   text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
 }
 /* v0.6.2-beta.16：可排序列头 */
 .rule-table th.sortable {
@@ -495,6 +502,7 @@ onMounted(loadAll);
 .rule-table .pattern {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+.rule-table .ops { white-space: nowrap; }
 .rule-table .ops button {
   margin-right: 6px;
   font-size: 12px;
@@ -513,7 +521,9 @@ onMounted(loadAll);
 }
 /* 头部操作区 */
 .head-title { display: flex; align-items: center; gap: 10px; }
-.back-btn { border: none; background: transparent; color: var(--brand); cursor: pointer; padding: 0; }
+.head-title h3 { margin: 0; }
+.back-btn { border: none; background: transparent; color: var(--brand); cursor: pointer; padding: 0; white-space: nowrap; }
+.head-actions { flex-wrap: wrap; justify-content: flex-end; }
 .rule-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .rule-search { flex: 1; max-width: 360px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
 .rule-total { margin-left: auto; color: var(--text-dim); font-size: 12px; white-space: nowrap; }

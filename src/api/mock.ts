@@ -153,8 +153,6 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
       return null;
     case "get_categories":
       return mockCategories;
-    case "get_rules":
-      return mockRules.map((rule) => ({ ...rule }));
     case "get_rules_page": {
       const keyword = String(args?.keyword ?? "").trim().toLowerCase();
       const pageSize = Math.max(1, Math.min(100, Number(args?.pageSize) || 20));
@@ -484,7 +482,6 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
       if (typeof enabled !== "boolean") throw new Error("set_keyboard_enabled 需要 boolean enabled");
       mockKeyboardConfig.enabled = enabled;
       mockKeyboardConfig.status = enabled ? "ready" : "disabled";
-      if (enabled) mockKeyboardCleared = false;
       return { ...mockKeyboardConfig };
     }
     case "clear_keyboard_stats":

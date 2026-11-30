@@ -1,6 +1,13 @@
 <!--
   src/views/Trends.vue
   趋势对比视图（周/月 环比 + 同比 + 锚点周期每日序列）。
+
+  v1.2.13：键盘热力作为本视图的**二级子页**，不占顶层导航——键盘是「对比维度」
+  而不是「第五个页面」，且概览页只留一张摘要卡，避免同一数据两个入口。
+  因此两个子页共用同一条 toolbar 状态（period / anchor / device）：切换子页
+  不重置周期，热力图与柱状图始终描述同一个时间窗。
+  ⚠️ 子页切换必须销毁并重建 Chart 实例：canvas 随 v-if 脱离 DOM 后，
+  旧实例绑的是已卸载节点，会出现「切回来一片空白」。
 -->
 <template>
   <div class="trends">
@@ -31,7 +38,7 @@
     <div class="period-meta">
       <span v-if="data.current_from">{{ data.current_from }} — {{ data.current_to }}</span>
       <span v-if="loading" class="loading">{{ t("common.loading") }}</span>
-      <button v-if="loadFailed" class="retry" @click="load">{{ t("trends.retry") }}</button>
+      <button v-if="loadFailed" class="retry" @click="load()">{{ t("trends.retry") }}</button>
     </div>
     <p v-if="loadFailed" class="error" role="alert">{{ t("trends.loadFailed") }}</p>
 
@@ -90,7 +97,7 @@
       <div class="period-meta">
         <span v-if="keyboardData.current_from">{{ keyboardData.current_from }} — {{ keyboardData.current_to }}</span>
         <span v-if="loading" class="loading">{{ t("common.loading") }}</span>
-        <button v-if="loadFailed" class="retry" @click="load">{{ t("trends.retry") }}</button>
+        <button v-if="loadFailed" class="retry" @click="load()">{{ t("trends.retry") }}</button>
       </div>
       <p v-if="loadFailed" class="error" role="alert">{{ t("trends.loadFailed") }}</p>
 
@@ -314,29 +321,34 @@ function goCurrentPeriod(): void {
   pickerOpen.value = false;
 }
 
-async function load(): Promise<void> {
+async function load(silent = false): Promise<void> {
+  if (silent && loading.value) return;
   const generation = ++requestGeneration;
   const input = Object.freeze({ period: period.value, anchor: currentAnchor.value, device: localDevice.value });
-  loading.value = true;
-  loadFailed.value = false;
+  if (!silent) {
+    loading.value = true;
+    loadFailed.value = false;
+  }
   try {
     if (view.value === "keyboard") {
       const next = await tracker.keyboardStats(input.period, input.anchor, input.device);
       if (generation !== requestGeneration) return;
       keyboardData.value = next;
+      loadFailed.value = false;
       await nextTick();
       renderKeyboardChart();
     } else {
       const next = await tracker.trends(input.period, input.anchor, input.device);
       if (generation !== requestGeneration) return;
       data.value = next;
+      loadFailed.value = false;
       await nextTick();
       renderCharts();
     }
   } catch {
     if (generation === requestGeneration) loadFailed.value = true;
   } finally {
-    if (generation === requestGeneration) loading.value = false;
+    if (!silent && generation === requestGeneration) loading.value = false;
   }
 }
 
@@ -474,13 +486,32 @@ watch(view, (next) => {
     keyChart = null;
   }
 });
-watch([period, weekAnchor, monthAnchor, localDevice, view], load);
+watch([period, weekAnchor, monthAnchor, localDevice, view], () => {
+  void load();
+});
+let keyboardRefreshTimer: number | null = null;
+function syncKeyboardRefresh(): void {
+  const enabled = view.value === "keyboard" && keyboardData.value.status === "ready";
+  if (enabled && keyboardRefreshTimer === null) {
+    keyboardRefreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true);
+    }, 1000);
+  } else if (!enabled && keyboardRefreshTimer !== null) {
+    clearInterval(keyboardRefreshTimer);
+    keyboardRefreshTimer = null;
+  }
+}
+watch([view, () => keyboardData.value.status], syncKeyboardRefresh);
 watch(
   () => i18n.global.locale.value,
   () => view.value === "keyboard" ? renderKeyboardChart() : renderCharts(),
 );
 onBeforeUnmount(() => {
   requestGeneration++;
+  if (keyboardRefreshTimer !== null) {
+    clearInterval(keyboardRefreshTimer);
+    keyboardRefreshTimer = null;
+  }
   cmpChart?.destroy();
   catChart?.destroy();
   keyChart?.destroy();
