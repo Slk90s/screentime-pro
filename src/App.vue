@@ -74,7 +74,7 @@
     </main>
 
     <!-- v0.8.0：截图完成提示（剪贴板优先，故文案强调「直接粘贴」；落盘则补一句已保存）。
-         v1.2.13：图标由实心色块改为 AppIcon 线性矢量，见 style.css `.shot-toast-icon` 注释。 -->
+         v1.2.14：图标由实心色块改为 AppIcon 线性矢量，见 style.css `.shot-toast-icon` 注释。 -->
     <div v-if="shotToast" class="shot-toast">
       <span class="shot-toast-icon"><AppIcon name="checkCircle" :size="17" /></span>
       <span class="shot-toast-msg">{{ shotToast }}</span>

@@ -1,6 +1,6 @@
 <!--
   通用说明提示：设置页浮层与浮窗流内展开，支持 hover、focus、点击和 Escape。
-  修改历史：2026-11-30 @v1.2.13 新增；修复 focus/click 冲突与浮窗裁切。
+  修改历史：2026-11-30 @v1.2.14 新增；修复 focus/click 冲突与浮窗裁切。
 -->
 <template>
   <span class="tooltip-host" :class="{ inline }" @mouseenter="hovered = true" @mouseleave="hovered = false">

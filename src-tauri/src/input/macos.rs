@@ -1,5 +1,5 @@
 //! macOS 键盘事件监听：只产生 USB HID keyboard usage ID，不读取字符或上下文。
-//! 修改历史：2026-11-30 @v1.2.13 新增；补 FlagsChanged 修饰键与安全输入边界。
+//! 修改历史：2026-11-30 @v1.2.14 新增；补 FlagsChanged 修饰键与安全输入边界。
 
 use core_foundation_sys::base::{CFRelease, CFTypeRef};
 use core_foundation_sys::mach_port::{CFMachPortCreateRunLoopSource, CFMachPortRef};

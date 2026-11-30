@@ -2,7 +2,7 @@
 //!
 //! 使用 RECORD 扩展，只读取核心 KeyPress/KeyRelease 的 keycode，并转换为
 //! USB HID keyboard usage ID；不读取字符、窗口或应用信息。Wayland 明确降级为不支持。
-//! 修改历史：2026-11-30 @v1.2.13 新增；补 X11 自动重复与 Xwayland 会话判定。
+//! 修改历史：2026-11-30 @v1.2.14 新增；补 X11 自动重复与 Xwayland 会话判定。
 
 use std::collections::HashSet;
 use std::env;

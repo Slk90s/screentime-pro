@@ -6,7 +6,10 @@
   本文件为文档无 SemVer 版本号，版本声明跟随 tauri.conf.json）
 
 修改历史：
-  - 2026-11-30 @v1.2.13: 新增 - 键盘输入统计（`key_usage_daily` + 5 条 IPC，默认关闭、只存 HID 键位次数）、
+  - 2026-11-30 @v1.2.14: 发布轮 - 头部版本声明与 §2/§7 的 IPC 计数按 `generate_handler!` 实测统一为
+    **99**（55 commands + 21 screenshot + 17 pet + 3 app_update + 2 float_window + 1 float_glass）；
+    上一轮只改了 §5 标题、漏改这三处，本轮补齐。玻璃配色与 Tooltip 文案改动不涉及模块结构。
+  - 2026-11-30 @v1.2.14: 新增 - 键盘输入统计（`key_usage_daily` + 5 条 IPC，默认关闭、只存 HID 键位次数）、
     趋势页键盘热力子页、规则迁入设置并改服务端搜索分页（`get_rules` → `get_rules_page`，净 0）；
     §5 命令表补键盘行并按 `generate_handler!` 实测把 IPC 94 → **99**。
   - 2026-11-04 @v1.2.13: 新增 - 桌宠状态 SQLite、多盘、窗口 conf 单源与当前 IPC 94；同步发布候选说明。
@@ -110,11 +113,11 @@
 
 > 目的：给项目维护者与其他 Agent 提供"一张图看懂全貌"和"改哪里、不改哪里"指南。  
 > 与 README 区别：README 是用户面（怎么装、怎么用），本文件是工程面（怎么搭、怎么扩）。  
-> 最后更新：2026-11-04（同步至 **v1.2.13**，当前工作区 IPC **94**）。
-> 本版覆盖：三端统一 Rust 拖拽与离屏回落、跨 DPI 终点持久化、会话接管、桌宠状态 SQLite 备份、
-> 多盘指标、窗口 conf 单源、截图/设置稳定性、macOS 多显示器全屏，以及无消费 IPC 与 Clippy 清零。
-> Windows 独立开发版已完成真实拖拽/离屏/松手验收；混合 DPI 双屏、macOS/Linux 实机与 CI/DMG
-> 重传仍是发版前验收项，不在本文中提前宣称通过。
+> 最后更新：2026-11-30（同步至 **v1.2.14**，当前工作区 IPC **99**）。
+> 本版覆盖：三端物理键盘计数（`key_usage_daily`，默认关闭）与趋势页键盘热力子页、趋势按周/月选期、
+> 分类规则迁入设置并改服务端搜索分页、Windows 液态玻璃配色去灰、设置长文案收进 Tooltip。
+> Windows 独立开发版已复测玻璃配色（逐像素）与键盘刷新链路（注入行后 ≤2s 自动见数）、设置页 Tooltip
+> 四类宿主；真人连续打字、macOS Input Monitoring 与 Linux X11 运行时仍未实体机验收，不在本文中提前宣称通过。
 > ① **桌宠原生拖拽从未生效（整改 1.1，一行修复）**：`capabilities/pet.json` 缺
 > `core:window:allow-start-dragging` → 前端 `startDragging()` 每次被 ACL 拒 → catch → 回退到
 > 「每帧 `invoke('move_pet_window')` 搬窗」。v0.6.2-beta.28 那句「已根治」修的是**回退路径**的竞态，
@@ -164,7 +167,7 @@
 > Linux 分支走上述探针（正证 exit 0 + 反证 exit 101）。
 > IPC 对账 **91 = 91**（48 commands + 22 screenshot + 14 pet〔窗口/菜单 9 + 命中 3 + 拖拽 2〕
 > + 3 float_window + 3 app_update + 1 float_glass）；⚠️ 89→91 是**重新数出来的**，不是照文档递推。
-> 当前 v1.2.13 则为 **94 = 94**（50 commands + 21 screenshot + 17 pet + 2 float_window + 3 app_update + 1 float_glass），新增独立磁盘查询及网络详情状态/质量探测配置，并移除无消费者 `show_float_window`。
+> 当前 v1.2.14 则为 **99 = 99**（55 commands + 21 screenshot + 17 pet + 2 float_window + 3 app_update + 1 float_glass），在 v1.2.13 的 94 之上加键盘统计 5 条（`get_rules` → `get_rules_page` 只是改名，净 0）；「定义 99」按各文件 `#[tauri::command]` 求和、与 `generate_handler!` 注册项数一致。
 > 真机验收（发版前必做）：Windows 拖动桌宠后运行日志 grep `原生拖拽不可用` **0 命中**；
 > 杀进程重启后桌宠按上次位置出现；把持久化位置手改 `(-5000,-5000)` 重启应落回可见区；
 > macOS 三条用例（快速横甩 400px 且光标一度离开宠物矩形 / 帧延迟对比 / 拖拽中光标出体后穿透态正确）。
@@ -184,7 +187,7 @@
 
 跨平台应用使用时长追踪（macOS / Windows / Linux），对标 iOS「屏幕使用时间」。**数据 100% 本地（SQLite bundled），零上传，隐私优先**。
 
-栈：**Tauri 2 + Rust + Vue 3 + TypeScript + Vite + Chart.js 4 + vue-i18n 9**。当前版本 **v1.2.13**（详见 [`RELEASE.md`](RELEASE.md)）。
+栈：**Tauri 2 + Rust + Vue 3 + TypeScript + Vite + Chart.js 4 + vue-i18n 9**。当前版本 **v1.2.14**（详见 [`RELEASE.md`](RELEASE.md)）。
 
 > ⚠️ 本节版本号在 v0.7.0 → v0.7.5 期间**长期未更新**（曾停留在 v0.7.0），与 `tauri.conf.json` 脱节。
 > 版本号唯一真实来源是 **`src-tauri/tauri.conf.json` 的 `version`**，改版本时务必回来同步本节。
@@ -225,7 +228,7 @@
 ### 3.1 Rust 后端（src-tauri/src/）
 | 模块 | 职责 | 改我会影响 |
 |------|------|------------|
-| `commands.rs` | 主 IPC 命令路由（50 个 `#[tauri::command]` 在本文件）；`lib.rs` 的 `generate_handler!` 合计注册 **94** 个 = 本文件 50 + `screenshot/` 21 + `pet/` 17 + `float_window.rs` 2 + `app_update.rs` 3 + `float_glass.rs` 1 | 前端 `api/*` 必须对齐字段名 |
+| `commands.rs` | 主 IPC 命令路由（55 个 `#[tauri::command]` 在本文件）；`lib.rs` 的 `generate_handler!` 合计注册 **99** 个 = 本文件 55 + `screenshot/` 21 + `pet/` 17 + `float_window.rs` 2 + `app_update.rs` 3 + `float_glass.rs` 1 | 前端 `api/*` 必须对齐字段名 |
 | `lib.rs` (~700 行) | Tauri Builder、插件注册（含 `tauri-plugin-global-shortcut`）、`generate_handler!` 命令注册、系统托盘（含「截图」菜单项） | **新命令必须在此注册**，否则 invoke 报不存在 |
 | `tracker/{macos,windows,linux}.rs` | 平台采样器（10s tick） | 跨平台数据一致性 |
 | `tracker/mod.rs` | trait 抽象 + 后台循环 | — |
@@ -379,7 +382,7 @@ Rust 端在 `commands.rs` / `pet/` 定义，**在 `lib.rs` 的 `generate_handler
 | 桌宠拖拽（`pet::drag`，**v1.2.12**） | `begin_drag` / `end_drag` | 三平台统一的 **Rust 侧拖拽循环**：`begin_drag{grabDx,grabDy}` 记抓取偏移并起 8ms 循环（读全局光标搬窗），`end_drag` 停循环并回传**最终逻辑位置**（前端据此写持久化）。<br>⚠️ `end_drag` 回的是循环自己记的最后一个目标值，**不是** `outer_position()` 的查询结果 —— `set_position` 异步投递，刚投出去的几帧还没落到 NSWindow，去问会拿到历史值，写进持久化就是「拖完回跳」的老毛病。**入参是 camelCase**（Tauri v2 的 `snake_case` 参数 ↔ JS `grabDx`）。 |
 | 截图（`screenshot::`） | `screenshot_get_config` / `screenshot_set_config` / `screenshot_trigger` / `screenshot_trigger_delayed` / `screenshot_cancel_countdown` / `screenshot_frame` / `take_capture_ready` / `screenshot_commit` / `screenshot_cancel` / `screenshot_list` / `screenshot_delete` / `screenshot_delete_many` / `screenshot_reveal` / `screenshot_thumbnail` / `screenshot_dir` / `screenshot_ocr` / `screenshot_copy_text` / `ocr_engine_info` / `screenshot_permission_status` / `screenshot_request_permission` / `screenshot_open_permission_settings` | 配置、触发/延时、冻结帧、提交/取消、历史、OCR、引擎信息与 macOS 权限，共 **21** 个。`screenshot_commit` 必须携带 `captureSeq` 并通过活动帧校验与 single-flight 锁，过期/重复提交不得产生副作用。 |
 | 系统指标 | `get_system_metrics` / `get_disk_volumes` / `get_network_status` / `get_network_probe_config` / `set_network_probe_config` / `get_status_bar_config` / `set_status_bar_config` | CPU/内存/磁盘/网速与网络详情；磁盘查询不推进网络差分基准，质量探测默认关闭且后台单飞（共 7 个） |
-| 键盘输入（**v1.2.13**） | `get_keyboard_summary` / `get_keyboard_stats` / `get_keyboard_config` / `set_keyboard_enabled` / `clear_keyboard_stats` | 物理按键次数（USB HID usage id 作跨平台键位标识）按 `设备 + 自然日 + 键位` 聚合，**不落文字、顺序、时间戳与应用归属**。默认关闭；查询前先 flush 内存待写桶，所以概览卡与热力图在新按键后 ≤1s 见数（共 5 个）。 |
+| 键盘输入（**v1.2.14**） | `get_keyboard_summary` / `get_keyboard_stats` / `get_keyboard_config` / `set_keyboard_enabled` / `clear_keyboard_stats` | 物理按键次数（USB HID usage id 作跨平台键位标识）按 `设备 + 自然日 + 键位` 聚合，**不落文字、顺序、时间戳与应用归属**。默认关闭；查询前先 flush 内存待写桶，所以概览卡与热力图在新按键后 ≤1s 见数（共 5 个）。 |
 | 悬浮指标条（`float_window::`） | `move_float_window` / `resize_float_window` | 位置与尺寸（共 2 个；显隐由 Rust 统一控制，无 show/hide IPC） |
 | 权限 | `check_permissions` / `open_privacy_settings` / `restart_app` / `reset_permission` / `reset_screen_capture_permission` | macOS 辅助功能、屏幕录制、重启与按服务重置（共 5 个）。`check_permissions` 返回 `{ accessibility, screen_capture }`，屏幕录制沿用双信号口径。 |
 | 环境 | `check_webview2` / `open_webview2_download` / `reveal_path` | Windows WebView2 检测等 |
@@ -569,7 +572,7 @@ src-tauri/
 └── src/
     ├── main.rs          ← App 入口（仅转调 lib）
     ├── lib.rs           ← Tauri Builder / 插件（含 global-shortcut）/ generate_handler! 命令注册 / 托盘
-    ├── commands.rs      ← 主 IPC 命令路由（50 个）+ float_window（2）+ pet/（17）+ screenshot/（21）+ app_update（3）+ float_glass（1）= 94
+    ├── commands.rs      ← 主 IPC 命令路由（55 个）+ float_window（2）+ pet/（17）+ screenshot/（21）+ app_update（3）+ float_glass（1）= 99
     ├── pet/             ← 桌宠 Rust 端（window / menu_window / hit_mask / drag）
     ├── screenshot/      ← v0.8.0 截图 Rust 端（mod：捕获 / 下发整屏帧 / 解码落库 / 快捷键；合成在前端 canvas）
     ├── tracker/         ← 平台采样（mod / platform / macos / windows / linux）
@@ -628,7 +631,7 @@ sql/                     ← SQLite 迁移（已恢复入库，为数据库唯�
 | 各版本 `NOTES.md` | 发布说明草稿（**需人工**回填到 `build.yml` 的 `releaseBody`，见下） |
 
 > ⚠️ `build.yml` 的 `releaseBody` 是**硬编码死文本**，不会自动跟随版本。
-> 当前仓库三份（windows / linux / macos job）为 **v1.2.13 的文案**（发版时已同步）。
+> 当前仓库三份（windows / linux / macos job）为 **v1.2.14 的文案**（发版时已同步）。
 > 每次发版前必须手动替换为本版内容，否则线上 Release Notes 显示旧版本的内容。
 > 模板与完整流程见 [`RELEASE.md`](RELEASE.md) §3.1 / §5。
 
