@@ -2,6 +2,9 @@
 
 <!--
 修改历史：
+  - 2026-12-01 @v1.2.15: 发布轮 - 版本号同步到 1.2.15（Cargo.toml 按 §1.2 刻意不动）；三份 `releaseBody`
+    统一为 v1.2.15 口径（逐字节相同，1426 字节 / 16 行 / SHA256 `dadb28e6…c78e`），§7 表首行加本版留底，
+    IPC 仍 **99**（本轮只加返回字段），测试基线 139 → **145**。
   - 2026-11-04 @v1.2.13: 新增 - 发布候选版本同步；三份 releaseBody 统一为 v1.2.13（41 行 / 2519 字节 / SHA256 `7d717dad…`），补 CI 验收边界。
   - 2026-10-30 @v1.2.13: 修复 - 三端网络采样去重与按接口差分；releaseBody 更新为 42 行 / 2665 字节 / SHA256 `74cb3de5…`，测试数同步为 72。
   - 2026-10-30 @v1.2.13: 修复 - 导出死锁、计时、平台采集、截图与前端并发问题；独立磁盘查询使 IPC 达 92，测试达 77，releaseBody 更新为 47 行 / 3364 字节 / SHA256 `69943126…`。
@@ -79,13 +82,16 @@
 
 > 目的：定义 **版本号从哪来、发版前改哪些地方、CI 怎么跑、出问题怎么回滚**。
 > 与 README 区别：README 是用户面（去哪下载、每个版本有什么），本文件是维护者面（怎么发出去）。
-> 最后更新：2026-11-30（**当前版本号 v1.2.14，已于 2026-11-30 发布**（tag 落在 `4ad29a4`，发版 run `46386419701`）；
-> 上一版 v1.2.13 发布于 2026-11-09，tag `d0c6aad`。
-> v1.2.14 = 三端键盘输入统计（默认关闭、只存 HID 键位次数）+ 趋势页键盘热力子页与按周/月选期、
-> 分类规则迁入设置并改服务端搜索分页、VPN 检测补系统代理、Windows 液态玻璃配色去灰、设置长文案收进 Tooltip；
-> 当前工作区 IPC **99**（= 各文件 `#[tauri::command]` 定义数，与 `generate_handler!` 注册项数一致）。
-> ✅ **三份 `releaseBody` 已于 2026-11-30 改写为 v1.2.14 口径**（逐字节相同，SHA256 以 §3.1 实测为准）。
-> ⚠️ 下面「本版内容分两块」那段讲的是 **v1.2.11**（历史留档）；v1.2.14 的完整变更见 §7 表首行与 CHANGELOG。
+> 最后更新：2026-12-01（**当前版本号 v1.2.15，发布落点待 CI 出包后回填**；
+> 上一版 v1.2.14 已于 2026-11-30 发布，tag 落在 `4ad29a4`，发版 run `46386419701`；
+> 再上一版 v1.2.13 发布于 2026-11-09，tag `d0c6aad`。
+> v1.2.15 = macOS「输入监控」权限链路修复（探针 tap 登记进列表 + `Privacy_ListenEvent` 跳转 +
+> 缺权限不再假写开关）+ 键盘统计按天选期与热力图实时闪烁 + 趋势柱图按需重绘 +
+> 设置页截图卡长文案迁入 Tooltip + 纠正热力图小键盘 1/2/3 与 7/8/9 键位标错；
+> 当前工作区 IPC **99**（本轮只给既有命令加返回字段，净 0；= 各文件 `#[tauri::command]` 定义数，
+> 与 `generate_handler!` 注册项数一致）。
+> ✅ **三份 `releaseBody` 已于 2026-12-01 改写为 v1.2.15 口径**（逐字节相同，1426 字节 / 16 行，SHA256 见 §3.1）。
+> ⚠️ 下面「本版内容分两块」那段讲的是 **v1.2.11**（历史留档）；v1.2.15 的完整变更见 §7 表首行与 CHANGELOG。
 > 本版内容分两块，**合一次 CI 出包**（v1.2.11 此前从未发布，远端无该 tag；若先单独发出 1.2.11，
 > 用户装完仍会「截完图就消失」，得再升一次才好）。
 >
@@ -166,7 +172,7 @@ grep -n 'badge/version' README.md
 
 ### 1.2 ⚠️ `src-tauri/Cargo.toml` 的 `version` **不在**同步范围内
 
-当前 `Cargo.toml` 是 `version = "0.1.0"`，与 `tauri.conf.json` 的 `1.2.14` 长期脱节。
+当前 `Cargo.toml` 是 `version = "0.1.0"`，与 `tauri.conf.json` 的 `1.2.15` 长期脱节。
 **这是已知且无害的**：Tauri 2 的打包版本、DMG/NSIS 文件名、Git tag 全部取自
 `tauri.conf.json`，Cargo 版本号不参与。
 
@@ -211,15 +217,20 @@ grep -n 'badge/version' README.md
 `.github/workflows/build.yml` 中三个 job（windows / linux / macos）**各写了一份**
 `releaseBody`，内容是**硬编码的字符串**，不会自动跟着版本变。
 
-**当前仓库的三份 `releaseBody` 已是 v1.2.14 的文案**（v0.7.6 起每版发版时同步改写），
-与 `tauri.conf.json` 的 `1.2.14` **已对齐**。三份**逐字节相同**（实测各 **1244 字节 / 16 行**，
-SHA256 `19d778bc722d0eb91560e6d17073022047ef513efb480b10ec7f804e64c45388`），可用「缩进块扫描」而非正则校验一致性：
+**当前仓库的三份 `releaseBody` 已是 v1.2.15 的文案**（v0.7.6 起每版发版时同步改写），
+与 `tauri.conf.json` 的 `1.2.15` **已对齐**。三份**逐字节相同**（实测各 **1426 字节 / 16 行**，
+SHA256 `dadb28e650a255bc07815367d9d9d602d6051fc1e9cfa9a4bdd94f2a31cfc78e`），可用「缩进块扫描」而非正则校验一致性：
 取 `releaseBody: |` 的基准缩进，正文缩进为基准 +2，遇到首个非空且缩进 ≤ 基准的行即视为块结束。
 （历史上用正则 `releaseBody: \|\n(.*?)(?=\n      - name:)` 抽取，会吞掉后续兄弟键，
 症状是三份「长度分别为 3757/3757/3758」且差异恰好落在 `release: true` vs `release: false`。）
-v1.2.14 的 body 结构沿用精简口径：标题行 → 一句本版主题（键盘统计 + 趋势/规则/配色调整）→
+v1.2.15 的 body 结构沿用精简口径：标题行 → 一句本版主题（macOS 监听权限死路 + 键盘渲染与查看）→
+六项主要更新（探针 tap 登记进「输入监控」/ 权限中心新增行与假开关 / 提示去内部标记串 / 柱图按需重绘 /
+实时闪烁与按天选期 / 小键盘键位纠正与截图卡 Tooltip）→ 一句验证（**145 项测试** + Clippy + vue-tsc + vite，
+并重申键盘统计默认关闭）→ 一句实机边界（macOS 弹框与列表登记、小键盘点位、真人打字、Linux X11）。
+上一版 v1.2.14 的 body 为：标题行 → 一句本版主题（键盘统计 + 趋势/规则/配色调整）→
 六项主要更新（键盘统计与隐私口径 / 趋势选期 / 规则迁移 / VPN 系统代理 / 玻璃去灰实测值 / 弹窗与 Tooltip）→
-一句验证（**139 项测试** + Clippy + vue-tsc + vite + Windows 实机）→ 一句实机边界（真人打字、macOS 输入监控、Linux X11）。
+一句验证（**139 项测试** + Clippy + vue-tsc + vite + Windows 实机）→ 一句实机边界（真人打字、macOS 输入监控、Linux X11），
+共 16 行 / 1244 字节（SHA256 `19d778bc722d0eb91560e6d17073022047ef513efb480b10ec7f804e64c45388`）。
 上一版 v1.2.13 的 body 为：标题行 → 一句本版新增网络详情与集中修复 → 三项主要更新（网络详情 / 关键修复 / 兼容性）→ 一句验证 → 一句实机边界，共 13 行 / 780 字节（SHA256 `b8bd6cc4ec31f13d25e4ab391910743c61b1c26a4a59069233f903cf0fdd1262`）。
 上一版 v1.2.11 的 body 为：标题 → `> 本版两块主题`（截图两个 P0 + 应用内自动升级）→
 `🔴 P0 修复一`/`二` → `✨ 新增`（自动升级）→ `🐞 修复三~五`（锁屏计时 / 分类负缓存 / 辅助功能误报）→
@@ -565,6 +576,7 @@ echo "   git push origin main && git push origin v$NEW"
 
 | 版本 | 发布时间 | 状态 | 关键说明 |
 |------|----------|------|----------|
+| **v1.2.15** | 2026-12-01 | 🔴 **macOS 输入监控权限链路 + 键盘按天与实时闪烁 + 柱图按需重绘** | **macOS 权限（真机反馈的根因）**：`CGRequestListenEventAccess` 每个安装只弹一次框，被拒后既不再弹、也不把应用写进「输入监控」列表 —— 真正登记列表的是**创建 tap 这个动作**，故新增 listen-only 探针 tap（建好即释放）；配套补 `input_monitoring` 权限位、`Privacy_ListenEvent` 跳转锚点、`tccutil reset ListenEvent`（服务名不是 `Keyboard`），IPC 不再泄漏 `permission_required:` 内部标记串，**缺权限时不再写开关**（此前是显示已开启但一条没采）。**键盘**：`period="day"` 支持选定某天（当天取 00:00→now、历史取整日、未来直接报错）；热力图按进程内 `last_key_seq` **序号变化**闪烁（内存态、不入库、重启清零）；柱图改「序列签名 + 逐点数值」双比对，没敲键一次都不画、只有数值变才 `update("none")`。**文案**：设置页截图卡 7 处长说明迁入 Tooltip，与状态栏卡同规格。**纠正**：v1.2.14 热力图小键盘 1/2/3 与 7/8/9 两行 usage id 写反（HID 递增 0x59=1…0x61=9，`input/macos.rs`、`input/linux.rs` 两张映射表一致）。**工程**：新增 `src/utils/keyLabel.ts` 统一热力图/Top 榜/柱图三处键位命名；**IPC 仍 99**、无 DDL 变更；i18n zh/en 各 606 对齐。**验证**：**145 passed / 0 failed / 10 ignored**、Clippy `-D warnings` 零警告、fmt、vue-tsc、vite build。**边界**：macOS 弹框与列表登记、`Privacy_ListenEvent` 跳转、小键盘点位、真人打字节奏、Linux X11 均需实机；macOS 编译由 CI 验（本机交叉编译缺 `cc`）。**发布落点**：⏳ 待 CI 出包后回填。 |
 | **v1.2.14** | 2026-11-30 | ✅ **已发布** · ✨ **键盘输入统计 + 趋势按周/月选期 + 规则迁入设置 + 玻璃去灰** | **键盘统计**：三端物理按键次数（Win `WH_KEYBOARD_LL` / macOS 只读 `CGEventTap` / Linux X11 `XRecord`），HID usage id 作键位标识，`key_usage_daily` 按设备+日+键聚合，默认关闭、不落文字与顺序；查询前 flush，UI 1s 轮询。**趋势/规则**：日历锚点按周/月选期、条形图随区间重算；规则迁入设置页独立子视图，搜索分页走后端。**视觉**：Windows 玻璃只改色相不动 0.48 压暗（彩度 14.9→42.3、对比度 2.81→3.19，hover 0.42 候选实测 2.65 已弃用）；截图弹窗去实心色块；设置长文案进 Tooltip。**审计**：IPC 实测 94→99 并同步两侧文档；`schema.sql` 恢复权威 DDL。**验证**：139 passed / Clippy 零警告 / fmt / vue-tsc / vite build；Windows 实机复测配色与刷新链路。**边界**：真人打字、macOS Input Monitoring、Linux X11 未实体机验收 |
 | **v1.2.13** | 2026-11-09 | ✅ **已发布** · ✨🐞 **拖拽/截图/设置稳定性 + SQLite 状态 + 多盘 + 工程清零** | **拖拽与窗口**：三端统一 Rust 全局光标循环，修复快甩掉队、松手回跳、跨 DPI 落点、旧会话误收尾、菜单加速、悬浮条起点保存与反复离屏；启动恢复与离屏回落已实测。**状态与指标**：`pet/state.rs` 单键 JSON 持久化 + 幂等迁移，导出/导入包含 `pet_state`；多盘支持系统盘/全部汇总/指定挂载点；辅助窗口只保留 conf 声明。**截图与设置**：提交失败保留现场、图片/OCR 会话守卫、文字颜色字号、历史多选、配置基线失败禁写。**macOS**：活动显示器枚举覆盖主副屏全屏。**网络**：三端硬件接口优先、无硬件时虚拟兜底，按接口独立差分，避免 VPN 重复计数与接口变化虚假尖峰。**工程**：删除 3 个无消费 IPC，新增松手检测与状态读写，当前 IPC 94；Clippy 零警告、头注补齐。**追加修复**：导出/备份死锁、Linux 前台与空闲采集、锁屏/无前台计时、macOS CFArray 泄漏、截图重复/跨会话提交、悬浮条启动显隐、设置与页面异步竞态。**网络详情**：悬浮条可展开链路、介质、2.4G/5G/6G、VPN 与 HTTPS p50/p95、抖动、失败率，双端点单飞且默认关闭。**二次审计回归**：规则编辑、截图 begin/commit/cancel 生命周期、玻璃显隐与隐藏探测、网络读失败基准、Linux 路由、pet_state 导入、短会话与拖拽竞态全部修复。**验证**：Rust **111 passed / 0 failed / 8 ignored**、Clippy 零警告、前端类型检查与构建通过；Windows 独立开发版完成真实拖拽/离屏/松手/多盘验收，macOS 显示器枚举与 Linux 按键查询探针通过；本次 macOS/Linux 网络模块独立 Clippy 交叉检查零警告；浏览器完成顶层弹窗、规则 mock、设置失败回滚与悬浮条慢轮询实测。**发版前仍需**：混合 DPI 双屏、macOS/Linux 实机、GitHub CI 三平台与 DMG 重传验证。**发布落点**：⏳ 待提交与 CI 授权确认后回填。 |
 | **v1.2.12** | 2026-10-29 | ✅ **已发布** · 🐞✨ **桌宠整改批次 1/2（拖拽跟手 + 启动恢复 + 离屏防丢）+ 磁盘占用口径三端统一** | 两块主题：**① 桌宠整改**（`REMEDIATION-PLAN-2026-10-29.md` 批次 1 止血 + 批次 2 拖拽流畅性重构，Ryan 定「桌宠单开 v1.2.12」）；**② v1.2.11 归版时顺延的多盘 / 口径统一**。① **原生拖拽此前从未生效（整改 1.1，全案最高性价比的一行）**：`capabilities/pet.json` 缺 `core:window:allow-start-dragging`（依据 `gen/schemas/acl-manifests.json`：`core:window:default` 全 28 项不含它；对照组 `float.json` 一直有，故悬浮条原生拖拽可用），前端 `startDragging()` 被 ACL 拒 → catch → 每帧 `invoke('move_pet_window')`。**v0.6.2-beta.28 的「拖拽卡顿已根治」修的是这条回退路径，入口一直是死的**。② **macOS 改 Rust 侧拖拽循环（批次 2，新模块 `pet/drag.rs`）**：不上 mac 原生的依据是读 tao 0.35.3 —— mac 的 `start_dragging` 合成假 `LeftMouseDown`（`NSEventSubtype::WindowExposed`、pressure 硬编码 1.0）再调 `performWindowDragWithEvent:`，对无边框透明窗不稳定且**异步返回**（Promise 在拖拽刚开始就 resolve → 前端过早读位置收尾）。新 IPC **`begin_drag{grabDx,grabDy}` / `end_drag`**：按下只记抓取偏移，8ms 循环读**全局光标**自己搬窗（两轴位移都 <4px 不发），松手回传最终逻辑位置。同时解掉旧手动路径的结构缺陷（**没有 `setPointerCapture`、监听挂在 `window`** → 光标甩出宠物矩形就掉队回跳；本轮把 `setPointerCapture` 补回，但主路径已不依赖它）。**`DragMode` 四态**：`native`（Win/Linux）→ 抛错降 `rust` → 再兜底 `manual`（在途串行化，同一时刻只允许一个 `move_pet_window` 在飞）。**IPC 89→91**（48 commands + 22 screenshot + 14 pet〔窗口菜单 9 + 命中 3 + 拖拽 2〕+ 3 float + 3 app_update + 1 float_glass；⚠️ 是**重新数**的，不是照文档递推）。③ **线程约束（源码核实）**：tauri-runtime-wry 2.11.4 `send_user_message`（:235-255）主线程内联执行、否则 `proxy.send_event` fire-and-forget，`SetPosition → set_outer_position`（:3543）在主线程落地 ⇒ **不需要** `run_on_main_thread`；而 `getter!/window_getter!`（:197-211）一律「发事件 + `rx.recv()` 阻塞」⇒ **循环内零窗口 getter**，`end_drag` 回传循环自记目标值而非 `outer_position()`（`set_position` 异步，刚投的几帧还没落到 NSWindow，问到的是历史值 → 写进持久化就是「拖完回跳」）。④ **离屏校验公共 util（整改 1.3，新 `window_bounds.rs`）**：float 与 pet 共用，判据是**两轴各 ≥1/3 重叠**（旧 float 实现只有 `overlap_x`，纵向甩出屏外一路放行）；`move_pet_window` 新增 `clamp` 且**默认 false**（拖拽每帧纠偏会让窗口在用户手里弹跳）。⚠️ 纠偏后的位置**没有回写持久化**（批次 4.1 债：pet 状态只在 localStorage，Rust 读不到）。⑤ **启动恢复桌宠（整改 1.2，⚠️ 与方案字面有偏差）**：方案原写「setup 读持久化 enabled」，实际做不到（pet 开关与坐标只存 localStorage `screentime-pet`）→ 改**前端驱动**：pet 窗 `onMounted` 末尾 `restorePetOnStartup()`，顺序刻意是 `setSize → move{clamp:true} → show`（反了会以 140×140 露出一帧再撑成皮肤尺寸；纠偏也要按最终尺寸算）；`Settings.vue` 的开关 / 「显示桌宠」同步改成先 move 再 show。修前症状：设置里显示「开」但重启后宠物不出现，要关一次再开一次。⑥ **Linux X 连接缓存（整改 1.4）**：`cursor_logical` 的 linux 分支旧写法每次 `x11rb::connect(None)` 新建 socket（穿透轮询 ~18Hz，拖拽循环再叠一条 125Hz）→ 改 `thread_local!` + `Arc<RustConnection>`、读失败弃缓存自愈。🔴 **探针抓到的真实编译错误**：首版写 `conn.clone()`，而 **`RustConnection`（x11rb 0.13.2）没有实现 `Clone`** → E0599。这段 cfg 门控代码 Windows 本机 `cargo check` 不参与编译，整包 `--target x86_64-unknown-linux-gnu` 又必然**假失败**（libdbus-sys build.rs 要交叉 pkg-config，LINUX_EXIT=101 落在依赖里）→ 只能靠 `.tmp-probe-linux-cursor` 探针：正证 exit 0，反证注入 `conn.clone()` → 101。<br>⚠️ **反证本身差点是假的**：两次注入「反例」却仍 exit 0，根因是本机 `python` 是 **Microsoft Store 占位程序**（静默 no-op，脚本从没改到文件）；另一次是 **cargo 的 mtime 指纹在同秒内改文件会误判 fresh**，日志里没有 `Checking` 行就等于没重编。⑦ **磁盘口径三端统一（v1.2.11 顺延项）**：`used = total - available_to_user`；此前 Windows 用 `GetDiskFreeSpaceExW` 第 3 出参（未扣配额）、macOS 用 `f_bfree`（含 root 保留块）、Linux 用 `f_bavail`（对），后果是同一块默认 5% root reserved 的 ext4 在 Linux 上显示更满 —— **这是用户可见数值变化**，也是它不并入稳定性版 v1.2.11 的原因。多盘链（`DiskVolume` + 三端 `ffi_read_disks`，macOS 用 `getfsstat` + 类型/挂载点/只读位三重过滤避开 APFS 同容器子卷）**前端消费方未接**，带 `#[allow(dead_code)]`，**接入时必须移除**。 **验证**：`cargo test --lib` **61 passed / 0 failed / 5 ignored**（本批次 +10：`window_bounds` 7 例、`pet/drag` 3 例）/ `vue-tsc --noEmit` 零错误 / Linux 探针正证+反证。`cargo fmt -- --check` **干净**（本轮 fmt 只重写了 `pet/drag.rs`、`window_bounds.rs` 两个新文件 —— 批次 0 已把其余文件刷成 fmt-clean，**零附带改动**）。`cargo clippy --lib -- -D warnings` **62 条 = 批次 0 基线逐条相等，本批次新增 0**（两个新文件命中 0；`drag.rs` 首版自带的 3 条已修：两处 doc 列表缩进 + 一处 `if let Some(x) = f().ok()` 冗余匹配）。🔴 **真机验收全部未做，发版前必做**：Windows 拖桌宠后日志 grep `原生拖拽不可用` **0 命中**；杀进程重启后按上次位置出现；持久化坐标手改 `(-5000,-5000)` 重启应落回可见区；macOS 三条用例（横甩 400px 且光标一度离开宠物矩形 / `scripts/cdp.py` 量帧延迟与丢帧 / 拖拽中光标出体后穿透态正确）。**发布落点**：tag `v1.2.12`（commit `25489c3e0be1b978946efe4207681a5025981db6`），GitHub Release 已发布 |
