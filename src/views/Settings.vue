@@ -174,6 +174,7 @@
         </p>
         <p class="field-hint" v-else-if="keyboardConfig.status === 'permission_required'">
           {{ t("settings.keyboardPermission") }}
+          <button v-if="IS_MAC" class="ghost-btn" @click="onPermOpenInputMonitoring">{{ t("settings.permOpenSettings") }}</button>
           <button class="ghost-btn" :disabled="keyboardSaving" @click="retryKeyboardEnable">{{ t("settings.keyboardRetry") }}</button>
         </p>
         <p class="field-hint" v-else-if="keyboardConfig.status === 'unsupported'">{{ t("settings.keyboardUnsupported") }}</p>
@@ -403,7 +404,10 @@
             </div>
           </div>
           <p v-if="hotkeyError" class="field-hint field-hint--error">{{ hotkeyError }}</p>
-          <p class="field-hint">{{ t("settings.shotShortcutHint") }}</p>
+          <p class="field-hint">
+            {{ t("settings.shotShortcutShort") }}
+            <Tooltip :content="t('settings.shotShortcutHint')" />
+          </p>
 
           <div class="form-row row between">
             <label>{{ t("settings.shotAutoSave") }}</label>
@@ -415,7 +419,10 @@
               @change="onShotToggle($event, 'auto_save')"
             />
           </div>
-          <p class="field-hint">{{ t("settings.shotAutoSaveHint") }}</p>
+          <p class="field-hint">
+            {{ t("settings.shotAutoSaveShort") }}
+            <Tooltip :content="t('settings.shotAutoSaveHint')" />
+          </p>
 
           <!-- v0.9.0：取字引擎切换（标准 = 系统内置 / 增强 = PaddleOCR-ONNX 本地模型）。
                「标准」在 Windows = WinRT、macOS = 系统 Vision；Linux 暂无，此时置灰。
@@ -436,7 +443,7 @@
                 @change="onOcrEngine('system')"
               />
               <b>{{ t("settings.shotOcrEngineSystem") }}</b>
-              <span>{{ systemEngineDesc }}</span>
+              <span>{{ systemEngineShort }}<Tooltip :content="systemEngineDesc" /></span>
             </label>
             <label
               class="engine-opt"
@@ -451,10 +458,16 @@
                 @change="onOcrEngine('enhanced')"
               />
               <b>{{ t("settings.shotOcrEngineEnhanced") }}</b>
-              <span>{{ t("settings.shotOcrEngineEnhancedDesc") }}</span>
+              <span>
+                {{ t("settings.shotOcrEngineEnhancedShort") }}
+                <Tooltip :content="t('settings.shotOcrEngineEnhancedDesc')" />
+              </span>
             </label>
           </div>
-          <p class="field-hint">{{ ocrEngineHint }}</p>
+          <p class="field-hint">
+            {{ ocrEngineShortHint }}
+            <Tooltip v-if="ocrEngineShortHint !== ocrEngineHint" :content="ocrEngineHint" />
+          </p>
 
           <p class="zone-title">{{ t("settings.shotExportStyle") }}</p>
           <div class="form-row row between">
@@ -471,7 +484,10 @@
             />
           </div>
           <!-- v1.2.2：投影开关已移除（功能整体下线），此处只留圆角 -->
-          <p class="field-hint">{{ t("settings.shotRadiusHint") }}</p>
+          <p class="field-hint">
+            {{ t("settings.shotRadiusShort") }}
+            <Tooltip :content="t('settings.shotRadiusHint')" />
+          </p>
 
           <div class="form-row row between">
             <label>{{ t("settings.shotMaxCount") }}</label>
@@ -485,7 +501,10 @@
               @change="persistShotConfig('max_count')"
             />
           </div>
-          <p class="field-hint">{{ t("settings.shotMaxCountHint") }}</p>
+          <p class="field-hint">
+            {{ t("settings.shotMaxCountShort") }}
+            <Tooltip :content="t('settings.shotMaxCountHint')" />
+          </p>
 
           <div class="form-row row between">
             <label>{{ t("settings.shotDir") }}</label>
@@ -499,7 +518,10 @@
                设置页不该成为第三个讲不清"按了会发生什么"的入口。 -->
           <!-- v1.1.0：延时截图（借鉴 Snapzy）——倒计时后进入正常截图，可先摆好界面 -->
           <div class="form-row row between">
-            <label :title="t('settings.shotDelayHint')">{{ t("settings.shotDelay") }}</label>
+            <label>
+              {{ t("settings.shotDelay") }}
+              <Tooltip :content="t('settings.shotDelayHint')" />
+            </label>
             <div class="btn-row">
               <button
                 v-for="sec in [3, 5, 10]"
@@ -649,6 +671,32 @@
             </div>
           </div>
           <p class="field-hint">{{ t("settings.permAccessibilityDesc") }}</p>
+        </div>
+        <!-- 输入监控（v1.2.15）：键盘计数在 macOS 需要这项，且缺权限时系统只弹一次框，
+             被拒后列表里可能根本没有本应用条目 —— 没有这一行，用户就没有自查入口。 -->
+        <div class="perm-row">
+          <div class="perm-main">
+            <span class="perm-label">{{ t("settings.permInputMonitoring") }}</span>
+            <span
+              v-if="permissions"
+              class="perm-badge"
+              :class="permissions.input_monitoring ? 'ok' : 'bad'"
+            >
+              <i class="perm-dot" />{{
+                permissions.input_monitoring ? t("settings.permGranted") : t("settings.permNotGranted")
+              }}
+            </span>
+            <span v-else class="perm-badge pending">…</span>
+            <div class="perm-actions">
+              <button class="ghost-btn" @click="onPermOpenInputMonitoring">
+                {{ t("settings.permOpenSettings") }}
+              </button>
+              <button class="ghost-btn" @click="onPermResetRestartFor('input_monitoring')">
+                {{ t("settings.permResetRestart") }}
+              </button>
+            </div>
+          </div>
+          <p class="field-hint">{{ t("settings.permInputMonitoringDesc") }}</p>
         </div>
         <!-- 系统设置里开关开着、这里仍显示未授权 —— 这是 ad-hoc 签名的典型症状，
              不解释用户只会反复点「去授权」而不理解为什么没用。
@@ -1239,9 +1287,16 @@ async function applyKeyboardEnabled(target: boolean): Promise<void> {
   try {
     keyboardConfig.value = await tracker.setKeyboardEnabled(target);
     window.dispatchEvent(new CustomEvent("keyboard-stats-changed"));
+    // 开启这次如果卡在缺权限上，后端已经顺带把应用登记进「输入监控」列表，
+    // 立刻复查一次，权限中心的徽标才不会一直显示旧状态。
+    if (target && keyboardConfig.value.status === "permission_required") await loadPermissions();
   } catch (error) {
     keyboardConfig.value = previous;
-    showAlert("warn", t("settings.keyboardTitle"), String(error));
+    // 后端会把内部标记（permission_required: / unsupported:）剥掉后再返回，但 IPC 原始
+    // 文本仍可能是实现细节，不能直接当用户文案弹出去（v1.2.14 实机反馈）。
+    log.warn("[Settings] 键盘采集开关保存失败", error);
+    showAlert("warn", t("settings.keyboardTitle"), t("settings.keyboardSaveFailed"));
+    if (target) await loadPermissions();
   } finally {
     keyboardSaving.value = false;
   }
@@ -2123,6 +2178,16 @@ async function loadOcrEngineInfo() {
  * 有系统引擎时顺带写明实现是什么（Windows WinRT / macOS Vision）——
  * 「标准」在不同平台背后是完全不同的东西，写清楚就不用用户猜。
  */
+// 引擎卡片只显示一行短说明，长文案收进旁边的详情浮层（v1.2.15 文案精简）。
+// 判据分支必须与 systemEngineDesc 一致，否则短标签会和浮层里的详情对不上。
+const systemEngineShort = computed(() => {
+  const info = ocrInfo.value;
+  if (!info) return t("settings.shotOcrEngineSystemShort");
+  if (!info.system_available) return t("settings.shotOcrEngineSystemUnsupportedShort");
+  if (info.system_engine === "vision") return t("settings.shotOcrEngineSystemVisionShort");
+  return t("settings.shotOcrEngineSystemShort");
+});
+
 const systemEngineDesc = computed(() => {
   const info = ocrInfo.value;
   if (!info) return t("settings.shotOcrEngineSystemDesc");
@@ -2146,6 +2211,15 @@ const systemEngineDesc = computed(() => {
  *   它由后台下载补齐，提示文案会说清「首次自动下载」。
  */
 const enhancedSelectable = computed(() => ocrInfo.value?.enhanced_models_ready === true);
+
+// 与 ocrEngineHint 逐分支对应的短标签；分支顺序必须保持一致，否则短标签配错详情。
+const ocrEngineShortHint = computed(() => {
+  const info = ocrInfo.value;
+  if (!info) return t("settings.shotOcrEngineChecking");
+  if (!info.enhanced_models_ready) return t("settings.shotOcrEngineModelsMissingShort");
+  if (!info.enhanced_runtime_ready) return t("settings.shotOcrEngineDownloadingShort");
+  return t("settings.shotOcrEngineReadyShort", { mb: String(info.enhanced_size_mb) });
+});
 
 const ocrEngineHint = computed(() => {
   const info = ocrInfo.value;
@@ -2246,7 +2320,7 @@ async function onPermGrantScreen() {
  * 也让用户点这个动作 —— 清的是另一个服务，用户点完毫无变化。现在两行各传各的：
  * `"screen_capture"` / `"accessibility"`。
  */
-async function onPermResetRestartFor(pane: "accessibility" | "screen_capture") {
+async function onPermResetRestartFor(pane: "accessibility" | "screen_capture" | "input_monitoring") {
   try {
     await tracker.resetPermission(pane);
   } catch (err) {
@@ -2273,6 +2347,21 @@ async function onPermOpenAccessibility() {
     await tracker.openPrivacySettings("accessibility");
   } catch (err) {
     log.warn("[Settings] 打开辅助功能设置失败", err);
+  }
+}
+
+/**
+ * 打开「隐私与安全性 → 输入监控」。
+ *
+ * 这是键盘采集缺权限时唯一能自查的入口：`CGRequestListenEventAccess` 的授权框
+ * 每个安装只弹一次，被拒过一次后再开开关是**没有任何反应**的（v1.2.14 实机反馈），
+ * 只能把用户送到这一页手动勾选。
+ */
+async function onPermOpenInputMonitoring() {
+  try {
+    await tracker.openPrivacySettings("input_monitoring");
+  } catch (err) {
+    log.warn("[Settings] 打开输入监控设置失败", err);
   }
 }
 

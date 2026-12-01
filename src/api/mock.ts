@@ -25,6 +25,7 @@ import type {
   PeriodStat,
   SettingsOut,
   TrendsOut,
+  TrendsPeriod,
 } from "../types";
 
 // 分类字典种子（与后端 sql/seed_categories.sql 对应）
@@ -109,29 +110,44 @@ function rand(min: number, max: number): number {
 function dateMinusDays(i: number): string {
   const d = new Date();
   d.setDate(d.getDate() - i);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate()
-  ).padStart(2, "0")}`;
+  return dateLabel(d);
+}
+function dateLabel(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+function shiftDate(dateStr: string, days: number): string {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + days);
+  return dateLabel(d);
 }
 
-function mockKeyboardStats(period: string, anchor: string): KeyboardStatsOut {
-  const trend = mock("get_trends", { period, anchor }) as TrendsOut;
+let mockKeyboardLiveSeq = 0;
+
+function mockKeyboardStats(period: TrendsPeriod, anchor: string): KeyboardStatsOut {
+  const trend = mock("get_trends", { period: period === "day" ? "week" : period, anchor }) as TrendsOut;
   const empty = !mockKeyboardConfig.enabled || mockKeyboardCleared;
-  const daily = trend.current.daily.map((day, index) => ({
-    date: day.date,
-    count: empty ? 0 : 260 + ((index * 137 + Number(day.date.slice(-2)) * 41) % 920),
-  }));
+  // 预览侧的 trends 没有日口径，日模式自己造「当天 + 前一天」。
+  const dayMode = period === "day";
+  const prevDate = dayMode ? shiftDate(anchor, -1) : "";
+  const daily = dayMode
+    ? [{ date: anchor, count: empty ? 0 : 260 + ((Number(anchor.slice(-2)) * 137 + 41) % 920) }]
+    : trend.current.daily.map((day, index) => ({
+        date: day.date,
+        count: empty ? 0 : 260 + ((index * 137 + Number(day.date.slice(-2)) * 41) % 920),
+      }));
   const total = daily.reduce((sum, day) => sum + day.count, 0);
   const previousTotal = empty ? 0 : Math.round(total * 0.88);
   const topCounts = [0.24, 0.08, 0.065, 0.052, 0.043, 0.036, 0.029, 0.022];
   const keyIds = [0x2c, 0x04, 0x16, 0x07, 0x09, 0x0d, 0x0e, 0x0f];
   return {
     status: mockKeyboardConfig.enabled ? "ready" : "disabled",
+    period,
     anchor,
-    current_from: trend.current_from,
-    current_to: trend.current_to,
-    prev_from: trend.prev_from,
-    prev_to: trend.prev_to,
+    current_from: dayMode ? anchor : trend.current_from,
+    current_to: dayMode ? anchor : trend.current_to,
+    prev_from: dayMode ? prevDate : trend.prev_from,
+    prev_to: dayMode ? prevDate : trend.prev_to,
     total_count: total,
     prev_total_count: previousTotal,
     delta_pct: previousTotal > 0 ? Math.round(((total - previousTotal) / previousTotal) * 1000) / 10 : 0,
@@ -140,6 +156,9 @@ function mockKeyboardStats(period: string, anchor: string): KeyboardStatsOut {
       key_id,
       count: Math.round(total * topCounts[index]),
     })),
+    // 模拟「刚按了一下空格」：闪烁链路在浏览器预览里也要能演。
+    last_key_id: empty ? null : 0x2c,
+    last_key_seq: empty ? null : ++mockKeyboardLiveSeq,
   };
 }
 
@@ -333,7 +352,7 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
         session_seconds: 1830,
       };
     case "check_permissions":
-      return { accessibility: true, screen_capture: true };
+      return { accessibility: true, screen_capture: true, input_monitoring: true };
     case "get_status_bar_config":
       return {
         enabled: true,
@@ -472,7 +491,7 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
     }
     case "get_keyboard_stats":
       return mockKeyboardStats(
-        (args?.period as string) || "week",
+        (args?.period as TrendsPeriod) || "week",
         (args?.anchor as string) || "",
       );
     case "get_keyboard_config":

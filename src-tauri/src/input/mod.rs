@@ -1,11 +1,12 @@
 //! 键盘输入统计：平台只读钩子 → HID 键位事件 → 按日聚合计数。
 //! 不记录字符、顺序、逐事件时间、应用或窗口内容。
 //! 修改历史：2026-11-30 @v1.2.14 新增；补齐批量落库、退出收尾与失败恢复。
+//! 2026-12-01 @v1.2.15 新增：进程内「最近按下键位」序号，供热力图做按键闪烁（不入库）。
 
 use crate::db::AppDb;
 use chrono::Local;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -37,6 +38,28 @@ fn spawn_hook(_callback: Arc<dyn Fn(i32) + Send + Sync>) -> Result<InputHookHand
     Err("当前平台尚未实现键盘输入采集".to_string())
 }
 
+/// 最近一次按下的键位：高 32 位是进程内自增序号，低 32 位是 HID usage id。
+/// 只服务热力图闪烁，不入库；序号只由唯一的钩子线程写入，因此无需锁。
+#[derive(Default)]
+struct LiveKeyState(AtomicU64);
+
+type LiveKey = Arc<LiveKeyState>;
+
+impl LiveKeyState {
+    fn record(&self, key_id: i32) {
+        let packed = self.0.load(Ordering::Relaxed);
+        let seq = ((packed >> 32) + 1) & 0xffff_ffff;
+        self.0
+            .store((seq << 32) | (key_id as u32 as u64), Ordering::Release);
+    }
+
+    fn peek(&self) -> Option<(i32, u64)> {
+        let packed = self.0.load(Ordering::Acquire);
+        let seq = packed >> 32;
+        (seq > 0).then_some(((packed as u32) as i32, seq))
+    }
+}
+
 struct Worker {
     hook: InputHookHandle,
     aggregate: JoinHandle<()>,
@@ -58,6 +81,7 @@ pub struct KeyboardInputManager {
     worker: Mutex<Option<Worker>>,
     last_error: Mutex<Option<String>>,
     pending: Pending,
+    live: LiveKey,
     operation: Mutex<()>,
 }
 
@@ -70,8 +94,14 @@ impl KeyboardInputManager {
             worker: Mutex::new(None),
             last_error: Mutex::new(None),
             pending: Arc::new(Mutex::new(HashMap::new())),
+            live: Arc::new(LiveKeyState::default()),
             operation: Mutex::new(()),
         }
+    }
+
+    /// 最近一次按下的键位与序号；序号只在本次进程内递增，用于让前端判断「有没有新按键」。
+    pub fn last_key(&self) -> Option<(i32, u64)> {
+        self.live.peek()
     }
 
     pub fn enabled(&self) -> bool {
@@ -146,7 +176,9 @@ impl KeyboardInputManager {
         }
 
         let (sender, receiver) = mpsc::channel::<i32>();
+        let live = Arc::clone(&self.live);
         let callback = Arc::new(move |key_id| {
+            live.record(key_id);
             let _ = sender.send(key_id);
         });
         let mut hook = match spawn_hook(callback) {
@@ -189,6 +221,13 @@ impl Drop for KeyboardInputManager {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// 系统是否已允许本进程监听输入。macOS 的「输入监控」是唯一存在这层 TCC 授权的平台，
+/// 所以函数只在 macOS 编译；其余平台的权限后端直接上报 false（本平台无此项）。
+#[cfg(target_os = "macos")]
+pub fn listen_event_granted() -> bool {
+    macos::preflight()
 }
 
 fn aggregate_loop(
@@ -251,6 +290,22 @@ fn flush_pending(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_key_advances_even_when_the_same_key_repeats() {
+        let live = LiveKeyState::default();
+        assert_eq!(live.peek(), None, "还没按过键时不能报出键位");
+        live.record(0x04);
+        assert_eq!(live.peek(), Some((0x04, 1)));
+        live.record(0x04);
+        assert_eq!(
+            live.peek(),
+            Some((0x04, 2)),
+            "同一键连按也要让序号前进，否则前端不会闪"
+        );
+        live.record(-1);
+        assert_eq!(live.peek(), Some((-1, 3)));
+    }
 
     #[test]
     #[ignore]

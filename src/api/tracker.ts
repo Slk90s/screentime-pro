@@ -102,7 +102,7 @@ export const tracker = {
    * v0.9.1：加 `pane` 参数 —— 截图要的是「屏幕录制」，此前只能跳「辅助功能」，
    * 用户落到错误页面里找不到本应用。缺省仍为辅助功能（保持既有调用点行为）。
    */
-  openPrivacySettings: (pane?: "accessibility" | "screen_capture") =>
+  openPrivacySettings: (pane?: "accessibility" | "screen_capture" | "input_monitoring") =>
     call<void>("open_privacy_settings", { pane: pane ?? null }),
   /**
    * 重启应用（退出并重新拉起进程）。
@@ -123,9 +123,10 @@ export const tracker = {
    * v1.2.11：加 `pane` 参数。原来只清 `ScreenCapture`，而「辅助功能未授权」的提示
    * 也劝用户点同一个按钮 —— 清的是另一个服务，等于没修。现在两行各清各的：
    * `"screen_capture"` → `ScreenCapture`；`"accessibility"` → `Accessibility`。
+   * v1.2.15：再加 `"input_monitoring"` → `ListenEvent`（界面上的「输入监控」与 TCC 服务名不同源）。
    * 缺省按屏幕录制（与后端 `reset_permission` 的缺省一致）。
    */
-  resetPermission: (pane?: "accessibility" | "screen_capture") =>
+  resetPermission: (pane?: "accessibility" | "screen_capture" | "input_monitoring") =>
     call<string>("reset_permission", { pane: pane ?? null }),
   /**
    * @deprecated v1.2.11 起改用 {@link resetPermission}（可指定服务）。

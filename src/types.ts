@@ -85,6 +85,8 @@ export interface BackupConfig {
 export interface PermissionStatus {
   accessibility: boolean;
   screen_capture: boolean;
+  /** 仅 macOS 有意义；其余平台恒为 false（该 OS 没有这层授权）。 */
+  input_monitoring: boolean;
 }
 
 export interface Webview2Status {
@@ -136,6 +138,7 @@ export interface RuleOut {
 }
 
 export type KeyboardStatus = "ready" | "disabled" | "permission_required" | "unsupported";
+export type TrendsPeriod = "day" | "week" | "month";
 export interface KeyCountOut {
   key_id: number;
   count: number;
@@ -152,6 +155,7 @@ export interface KeyboardSummaryOut {
 }
 export interface KeyboardStatsOut {
   status: KeyboardStatus;
+  period: TrendsPeriod;
   anchor: string;
   current_from: string;
   current_to: string;
@@ -162,6 +166,9 @@ export interface KeyboardStatsOut {
   delta_pct: number;
   daily: KeyboardDay[];
   keys: KeyCountOut[];
+  /** 进程内最近一次按下的键位与序号，仅用于热力图闪烁；重启即清零。 */
+  last_key_id: number | null;
+  last_key_seq: number | null;
 }
 export interface KeyboardConfigOut {
   enabled: boolean;

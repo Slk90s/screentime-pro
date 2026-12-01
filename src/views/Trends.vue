@@ -8,6 +8,10 @@
   不重置周期，热力图与柱状图始终描述同一个时间窗。
   ⚠️ 子页切换必须销毁并重建 Chart 实例：canvas 随 v-if 脱离 DOM 后，
   旧实例绑的是已卸载节点，会出现「切回来一片空白」。
+
+  v1.2.15：键盘子页多出「日」周期（看指定某天的热力分布与 Top 键位）。键盘数据是
+  1s 静默轮询，柱图因此在 v1.2.14 每秒重跑一次 180ms 动画；现在结构（模式 + 标签）
+  没变就只原地替换数值并 update("none")，数值也没变则整次渲染直接跳过。
 -->
 <template>
   <div class="trends">
@@ -17,6 +21,11 @@
         <button :class="{ active: view === 'keyboard' }" @click="view = 'keyboard'">{{ t("keyboard.keyboardView") }}</button>
       </div>
       <div class="seg" :aria-label="t('trends.selectPeriod')">
+        <button
+          v-if="view === 'keyboard'"
+          :class="{ active: period === 'day' }"
+          @click="period = 'day'"
+        >{{ t("trends.day") }}</button>
         <button :class="{ active: period === 'week' }" @click="period = 'week'">{{ t("trends.week") }}</button>
         <button :class="{ active: period === 'month' }" @click="period = 'month'">{{ t("trends.month") }}</button>
       </div>
@@ -118,14 +127,20 @@
           </div>
         </div>
         <section class="card" :class="{ updating: loading }">
-          <h3>{{ t("keyboard.dailyTitle", { label: periodLabel("current") }) }}</h3>
+          <h3>{{ keyboardBarTitle }}</h3>
           <div class="wrap">
             <canvas ref="keyCv"></canvas>
             <div v-if="keyboardEmpty && !loading" class="chart-empty">{{ t("keyboard.noInput") }}</div>
           </div>
         </section>
         <section class="card heatmap-card" :class="{ updating: loading }">
-          <KeyboardHeatmap :keys="keyboardData.keys" :total="keyboardData.total_count" :loading="loading" />
+          <KeyboardHeatmap
+            :keys="keyboardData.keys"
+            :total="keyboardData.total_count"
+            :loading="loading"
+            :last-key-id="keyboardData.last_key_id"
+            :last-seq="keyboardData.last_key_seq"
+          />
         </section>
       </template>
     </template>
@@ -153,7 +168,8 @@ import DatePicker from "../components/DatePicker.vue";
 import KeyboardHeatmap from "../components/KeyboardHeatmap.vue";
 import { tracker } from "../api/tracker";
 import { formatDuration, todayStr } from "../utils/format";
-import type { CategoryOut, DeviceInfo, KeyboardStatsOut, PeriodStat, TrendsOut } from "../types";
+import { keyLabel, topKeysByCount } from "../utils/keyLabel";
+import type { CategoryOut, DeviceInfo, KeyboardStatsOut, PeriodStat, TrendsOut, TrendsPeriod } from "../types";
 
 const { t } = useI18n();
 const props = defineProps<{ device: string; devices: DeviceInfo[] }>();
@@ -162,9 +178,10 @@ const emit = defineEmits<{ configure: [] }>();
 const localDevice = ref(props.device);
 watch(() => props.device, (value) => (localDevice.value = value));
 
-const period = ref<"week" | "month">("week");
+const period = ref<TrendsPeriod>("week");
 const weekAnchor = ref(todayStr());
 const monthAnchor = ref(todayStr().slice(0, 7));
+const dayAnchor = ref(todayStr());
 const pickerOpen = ref(false);
 const categories = ref<CategoryOut[]>([]);
 const loading = ref(false);
@@ -195,6 +212,7 @@ let catChart: Chart | null = null;
 let keyChart: Chart | null = null;
 const keyboardData = ref<KeyboardStatsOut>({
   status: "disabled",
+  period: "week",
   anchor: "",
   current_from: "",
   current_to: "",
@@ -205,6 +223,8 @@ const keyboardData = ref<KeyboardStatsOut>({
   delta_pct: 0,
   daily: [],
   keys: [],
+  last_key_id: null,
+  last_key_seq: null,
 });
 
 function mondayOf(dateStr: string): Date {
@@ -219,21 +239,30 @@ function fmtDate(date: Date): string {
 function currentWeekAnchor(): string {
   return fmtDate(mondayOf(todayStr()));
 }
-const currentAnchor = computed(() => (period.value === "month" ? monthAnchor.value : weekAnchor.value));
-const isCurrentPeriod = computed(() =>
-  period.value === "month"
-    ? monthAnchor.value === todayStr().slice(0, 7)
-    : mondayOf(weekAnchor.value).getTime() === mondayOf(todayStr()).getTime(),
+/** 三种周期共用同一套「锚点是否等于当前周期」判据，避免 isCurrent 与 displayIsCurrent 各写一份。 */
+function samePeriod(kind: TrendsPeriod, anchor: string): boolean {
+  if (kind === "month") return anchor.slice(0, 7) === todayStr().slice(0, 7);
+  if (kind === "day") return anchor === todayStr();
+  return mondayOf(anchor).getTime() === mondayOf(todayStr()).getTime();
+}
+const currentAnchor = computed(() =>
+  period.value === "month" ? monthAnchor.value : period.value === "day" ? dayAnchor.value : weekAnchor.value,
 );
+const isCurrentPeriod = computed(() => samePeriod(period.value, currentAnchor.value));
 const pickerValue = computed(() =>
-  period.value === "month" ? `${monthAnchor.value}-01` : weekAnchor.value,
+  period.value === "month" ? `${monthAnchor.value}-01` : period.value === "day" ? dayAnchor.value : weekAnchor.value,
 );
-function formatAnchor(period: "week" | "month", anchor: string): string {
+function formatAnchor(period: TrendsPeriod, anchor: string): string {
   const locale = i18n.global.locale.value === "en-US" ? "en-US" : "zh-CN";
   if (period === "month") {
     const [year, month] = anchor.split("-").map(Number);
     return new Intl.DateTimeFormat(locale, { year: "numeric", month: "long" }).format(
       new Date(year, month - 1, 1),
+    );
+  }
+  if (period === "day") {
+    return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" }).format(
+      new Date(`${anchor}T00:00:00`),
     );
   }
   const start = mondayOf(anchor);
@@ -244,24 +273,25 @@ function formatAnchor(period: "week" | "month", anchor: string): string {
 }
 const anchorTitle = computed(() => formatAnchor(period.value, currentAnchor.value));
 // 图表标题跟随已加载数据，而不是正在请求的新周期；失败保留旧图时也不会误标。
-const displayPeriod = computed<"week" | "month">(() => {
-  if (view.value === "usage") return data.value.anchor ? (data.value.period as "week" | "month") : period.value;
-  return keyboardData.value.anchor ? (keyboardData.value.anchor.length === 7 ? "month" : "week") : period.value;
+// 周期口径由后端在 `period` 字段回显，不再从 anchor 字符串长度反推（日锚点也是 10 位）。
+const displayPeriod = computed<TrendsPeriod>(() => {
+  if (view.value === "usage") return data.value.anchor ? (data.value.period as TrendsPeriod) : period.value;
+  return keyboardData.value.anchor ? keyboardData.value.period : period.value;
 });
 const displayAnchor = computed(() => {
   if (view.value === "usage") return data.value.anchor || currentAnchor.value;
   return keyboardData.value.anchor || currentAnchor.value;
 });
 const displayAnchorTitle = computed(() => formatAnchor(displayPeriod.value, displayAnchor.value));
-const displayIsCurrent = computed(() =>
-  displayPeriod.value === "month"
-    ? displayAnchor.value === todayStr().slice(0, 7)
-    : mondayOf(displayAnchor.value).getTime() === mondayOf(todayStr()).getTime(),
-);
+const displayIsCurrent = computed(() => samePeriod(displayPeriod.value, displayAnchor.value));
 
 function periodLabel(role: "current" | "prev"): string {
-  if (role === "prev") return t(displayPeriod.value === "week" ? "trends.lastWeek" : "trends.lastMonth");
-  if (displayIsCurrent.value) return t(displayPeriod.value === "week" ? "trends.week" : "trends.month");
+  if (role === "prev") {
+    return t(displayPeriod.value === "day" ? "trends.lastDay" : displayPeriod.value === "week" ? "trends.lastWeek" : "trends.lastMonth");
+  }
+  if (displayIsCurrent.value) {
+    return t(displayPeriod.value === "day" ? "trends.today" : displayPeriod.value === "week" ? "trends.week" : "trends.month");
+  }
   return displayAnchorTitle.value;
 }
 
@@ -280,7 +310,17 @@ const deltaClass = computed(() => (data.value.delta_total_pct >= 0 ? "up" : "dow
 const emptyCurrent = computed(() =>
   data.value.current.daily.every((day) => day.total_seconds === 0),
 );
-const keyboardEmpty = computed(() => keyboardData.value.daily.every((day) => day.count === 0));
+const keyboardEmpty = computed(() =>
+  displayPeriod.value === "day"
+    ? keyboardData.value.keys.every((key) => key.count === 0)
+    : keyboardData.value.daily.every((day) => day.count === 0),
+);
+const keyboardBarTitle = computed(() => {
+  const label = periodLabel("current");
+  return displayPeriod.value === "day"
+    ? t("keyboard.topDayTitle", { label })
+    : t("keyboard.dailyTitle", { label });
+});
 const keyboardDeltaText = computed(() => {
   const delta = keyboardData.value.delta_pct;
   return `${delta > 0 ? "+" : ""}${delta.toFixed(1)}%`;
@@ -304,6 +344,14 @@ function shiftPeriod(direction: number): void {
     monthAnchor.value = value;
     return;
   }
+  if (period.value === "day") {
+    const next = new Date(`${dayAnchor.value}T00:00:00`);
+    next.setDate(next.getDate() + direction);
+    // 后端对未来日期直接报错，这里提前拦住，别让用户点出一个错误页。
+    if (next.getTime() > Date.now()) return;
+    dayAnchor.value = fmtDate(next);
+    return;
+  }
   const next = mondayOf(weekAnchor.value);
   next.setDate(next.getDate() + direction * 7);
   if (next.getTime() > Date.now()) return;
@@ -312,12 +360,14 @@ function shiftPeriod(direction: number): void {
 
 function selectPeriod(value: string): void {
   if (period.value === "month") monthAnchor.value = value.slice(0, 7);
+  else if (period.value === "day") dayAnchor.value = value > todayStr() ? todayStr() : value;
   else weekAnchor.value = value;
   pickerOpen.value = false;
 }
 function goCurrentPeriod(): void {
   weekAnchor.value = currentWeekAnchor();
   monthAnchor.value = todayStr().slice(0, 7);
+  dayAnchor.value = todayStr();
   pickerOpen.value = false;
 }
 
@@ -424,45 +474,74 @@ function renderCharts(): void {
   }
 }
 
+/** 日模式下柱图能容纳的键位数（横条，太多就读不出名次了）。 */
+const KEY_TOP_LIMIT = 10;
+
+function chartLocale(): string {
+  return i18n.global.locale.value === "en-US" ? "en-US" : "zh-CN";
+}
+
+/**
+ * 本次要画的柱图：日模式画「当天 Top 键位」横条，周/月画每日序列。
+ * `dates` 只在每日序列模式有值（tooltip 标题），横条模式用键名本身当标题。
+ */
+function keyboardBarSeries(): { mode: "top" | "daily"; labels: string[]; values: number[]; dates: string[] } {
+  if (displayPeriod.value === "day") {
+    const top = topKeysByCount(keyboardData.value.keys, KEY_TOP_LIMIT);
+    return { mode: "top", labels: top.map((key) => keyLabel(key.key_id)), values: top.map((key) => key.count), dates: [] };
+  }
+  const daily = keyboardData.value.daily;
+  const labels = daily.map((day) =>
+    displayPeriod.value === "month"
+      ? String(Number(day.date.slice(-2)))
+      : new Intl.DateTimeFormat(chartLocale(), { weekday: "short" }).format(new Date(`${day.date}T00:00:00`)),
+  );
+  return { mode: "daily", labels, values: daily.map((day) => day.count), dates: daily.map((day) => day.date) };
+}
+
+// 「结构签名 + 上次数值」两级比对：1s 轮询里绝大多数次数值没动（没敲键），
+// 一次 Chart 都不必跑；只有真的多了一个键才 update("none")（无动画，避免每秒重播 180ms 入场）。
+let keyChartSig = "";
+let keyChartVals: number[] = [];
+
 function renderKeyboardChart(): void {
   if (view.value !== "keyboard" || !keyCv.value) return;
-  const daily = keyboardData.value.daily;
-  const labels = daily.map((day) => {
-    if (displayPeriod.value === "month") return String(Number(day.date.slice(-2)));
-    const locale = i18n.global.locale.value === "en-US" ? "en-US" : "zh-CN";
-    return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(new Date(`${day.date}T00:00:00`));
-  });
-  const chartData = {
-    labels,
-    datasets: [{
-      data: daily.map((day) => day.count),
-      backgroundColor: "#FF7E27",
-      borderRadius: 4,
-      maxBarThickness: 32,
-    }],
-  };
-  if (keyChart) {
-    keyChart.data = chartData;
-    keyChart.update();
+  const series = keyboardBarSeries();
+  const sig = `${series.mode}|${series.labels.join("|")}`;
+  if (sig === keyChartSig && keyChart) {
+    const unchanged = series.values.length === keyChartVals.length && series.values.every((value, index) => value === keyChartVals[index]);
+    if (unchanged) return;
+    keyChartVals = series.values;
+    keyChart.data.datasets[0].data = series.values;
+    keyChart.update("none");
     return;
   }
+  keyChartSig = sig;
+  keyChartVals = series.values;
+  keyChart?.destroy();
+  const horizontal = series.mode === "top";
   keyChart = new Chart(keyCv.value, {
     type: "bar",
-    data: chartData,
+    data: {
+      labels: series.labels,
+      datasets: [{ data: series.values, backgroundColor: "#FF7E27", borderRadius: 4, maxBarThickness: 32 }],
+    },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       animation: { duration: 180 },
+      indexAxis: horizontal ? "y" : "x",
       plugins: {
         legend: { display: false },
         tooltip: {
           callbacks: {
-            title: (items) => daily[items[0]?.dataIndex ?? 0]?.date ?? "",
-            label: (context) => `${context.parsed.y}`,
+            title: (items) => series.dates[items[0]?.dataIndex ?? 0] ?? "",
+            label: (context) => `${horizontal ? context.parsed.x : context.parsed.y}`,
           },
         },
       },
-      scales: { y: { beginAtZero: true } },
+      // 横条的数值轴是 x，竖向是 y；另一根轴留默认即可。
+      scales: horizontal ? { x: { beginAtZero: true } } : { y: { beginAtZero: true } },
     },
   });
 }
@@ -481,12 +560,15 @@ watch(view, (next) => {
     cmpChart = null;
     catChart?.destroy();
     catChart = null;
-  } else {
-    keyChart?.destroy();
-    keyChart = null;
+    return;
   }
+  keyChart?.destroy();
+  keyChart = null;
+  // 「日」只在键盘子页出现（使用趋势的后端没有日口径聚合），离开时归位到周，
+  // 否则回到本页会看到 period=day 却找不到对应按钮，也点不回「今天」。
+  if (period.value === "day") period.value = "week";
 });
-watch([period, weekAnchor, monthAnchor, localDevice, view], () => {
+watch([period, weekAnchor, monthAnchor, dayAnchor, localDevice, view], () => {
   void load();
 });
 let keyboardRefreshTimer: number | null = null;

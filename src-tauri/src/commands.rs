@@ -503,6 +503,18 @@ pub fn get_trends(
     })
 }
 
+/// 平台钩子上抛的内部标记前缀：用于判定 status，绝不能原样进 IPC 给用户看。
+const KEYBOARD_PERMISSION_MARKER: &str = "permission_required:";
+const KEYBOARD_UNSUPPORTED_MARKER: &str = "unsupported:";
+
+/// 剥掉标记前缀，只留下给用户看的说明文字（其它错误原样保留，含上下文）。
+fn clean_keyboard_reason(error: String) -> String {
+    let stripped = error
+        .strip_prefix(KEYBOARD_PERMISSION_MARKER)
+        .or_else(|| error.strip_prefix(KEYBOARD_UNSUPPORTED_MARKER));
+    stripped.unwrap_or(error.as_str()).trim().to_string()
+}
+
 fn keyboard_status(state: &AppState) -> String {
     if !crate::input::KeyboardInputManager::supported() {
         "unsupported".to_string()
@@ -511,13 +523,13 @@ fn keyboard_status(state: &AppState) -> String {
     } else if state
         .keyboard_input
         .last_error()
-        .is_some_and(|error| error.starts_with("permission_required:"))
+        .is_some_and(|error| error.starts_with(KEYBOARD_PERMISSION_MARKER))
     {
         "permission_required".to_string()
     } else if state
         .keyboard_input
         .last_error()
-        .is_some_and(|error| error.starts_with("unsupported:"))
+        .is_some_and(|error| error.starts_with(KEYBOARD_UNSUPPORTED_MARKER))
     {
         "unsupported".to_string()
     } else {
@@ -532,7 +544,7 @@ pub fn get_keyboard_config(
     Ok(KeyboardConfigOut {
         enabled: state.keyboard_input.is_running(),
         status: keyboard_status(&state),
-        reason: state.keyboard_input.last_error(),
+        reason: state.keyboard_input.last_error().map(clean_keyboard_reason),
     })
 }
 
@@ -546,7 +558,17 @@ pub fn set_keyboard_enabled(
     if enabled && !crate::input::KeyboardInputManager::supported() {
         return Err("当前平台或桌面环境不支持键盘输入统计".to_string());
     }
-    state.keyboard_input.set_enabled(enabled)?;
+    // 缺权限不是「操作失败」，而是「需要用户去系统设置里勾选」的可预期状态：
+    // 走 Err 会让前端把内部标记串当错误文案弹出来（v1.2.14 实机反馈），所以这里
+    // 吞掉权限类错误，正常返回 config —— status 已经是 permission_required。
+    if let Err(error) = state.keyboard_input.set_enabled(enabled) {
+        if !error.starts_with(KEYBOARD_PERMISSION_MARKER) {
+            return Err(clean_keyboard_reason(error));
+        }
+        tracing::debug!("键盘采集等待系统输入监听权限，本次不写开关状态");
+        drop(_operation);
+        return get_keyboard_config(state);
+    }
     if let Err(error) = state.db.set_setting(
         "keyboard_stats_enabled",
         if enabled { "true" } else { "false" },
@@ -625,6 +647,8 @@ pub fn get_keyboard_stats(
     let prev_from = display_date(ranges.prev.display_from);
     let prev_to = display_date(ranges.prev.display_to);
     let status = keyboard_status(&state);
+    // 闪烁只取决于「钩子有没有抓到键」，与本次能不能查到历史无关，因此不进 status 分支。
+    let last_key = state.keyboard_input.last_key();
     if status == "ready" {
         state
             .keyboard_input
@@ -656,6 +680,7 @@ pub fn get_keyboard_stats(
     };
     Ok(KeyboardStatsOut {
         status,
+        period: period.clone(),
         anchor,
         current_from,
         current_to,
@@ -666,6 +691,8 @@ pub fn get_keyboard_stats(
         delta_pct,
         daily,
         keys,
+        last_key_id: last_key.map(|(key_id, _)| key_id),
+        last_key_seq: last_key.map(|(_, seq)| seq),
     })
 }
 
@@ -1579,8 +1606,62 @@ fn anchored_period_ranges(
     match period {
         "month" => month_period_ranges(anchor, now),
         "week" => week_period_ranges(anchor, now),
-        _ => Err("period 仅支持 month 或 week".to_string()),
+        "day" => day_period_ranges(anchor, now),
+        _ => Err("period 仅支持 month、week 或 day".to_string()),
     }
+}
+
+/// 单日窗口：current 是所选那一天，prev 是同长度的前一天（同时段对齐）。
+/// 键盘热力按天选日、以及「今天 vs 昨天」的实时对比都走这里。
+fn day_period_ranges(anchor: &str, now: NaiveDateTime) -> Result<AnchoredPeriodRanges, String> {
+    let date = parse_day_anchor(anchor)?;
+    if date > now.date() {
+        return Err("不能查询未来日期".to_string());
+    }
+    let prev_date = date
+        .checked_sub_signed(Duration::days(1))
+        .ok_or_else(|| "前一天超出日期范围".to_string())?;
+    let is_current = date == now.date();
+    let (current, prev) = if is_current {
+        (
+            PeriodQueryRange {
+                start: date.and_time(NaiveTime::MIN),
+                end: now,
+                display_from: date,
+                display_to: date,
+            },
+            PeriodQueryRange {
+                start: prev_date.and_time(NaiveTime::MIN),
+                end: now
+                    .checked_sub_signed(Duration::days(1))
+                    .ok_or_else(|| "前一天终点超出日期范围".to_string())?,
+                display_from: prev_date,
+                display_to: prev_date,
+            },
+        )
+    } else {
+        (complete_day_range(date)?, complete_day_range(prev_date)?)
+    };
+
+    Ok(AnchoredPeriodRanges {
+        current,
+        prev,
+        yoy: None,
+        current_label: if is_current { "今天" } else { "所选日" }.to_string(),
+        prev_label: if is_current { "昨天" } else { "前一天" }.to_string(),
+    })
+}
+
+fn complete_day_range(date: NaiveDate) -> Result<PeriodQueryRange, String> {
+    let next = date
+        .checked_add_signed(Duration::days(1))
+        .ok_or_else(|| "次日超出日期范围".to_string())?;
+    Ok(PeriodQueryRange {
+        start: date.and_time(NaiveTime::MIN),
+        end: next.and_time(NaiveTime::MIN),
+        display_from: date,
+        display_to: date,
+    })
 }
 
 fn month_period_ranges(anchor: &str, now: NaiveDateTime) -> Result<AnchoredPeriodRanges, String> {
@@ -1681,6 +1762,15 @@ fn parse_month_anchor(anchor: &str) -> Result<(i32, u32), String> {
 }
 
 fn parse_week_anchor(anchor: &str) -> Result<NaiveDate, String> {
+    parse_date_anchor(anchor, "week")
+}
+
+fn parse_day_anchor(anchor: &str) -> Result<NaiveDate, String> {
+    parse_date_anchor(anchor, "day")
+}
+
+/// 周与日的锚点都是完整日期，只有报错前缀按调用方语境区分，实现只保留一份。
+fn parse_date_anchor(anchor: &str, kind: &str) -> Result<NaiveDate, String> {
     let valid_format = anchor.len() == 10
         && anchor.as_bytes()[4] == b'-'
         && anchor.as_bytes()[7] == b'-'
@@ -1689,18 +1779,18 @@ fn parse_week_anchor(anchor: &str) -> Result<NaiveDate, String> {
             .enumerate()
             .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit());
     if !valid_format {
-        return Err("week anchor 必须为 YYYY-MM-DD".to_string());
+        return Err(format!("{kind} anchor 必须为 YYYY-MM-DD"));
     }
     let year = anchor[..4]
         .parse::<i32>()
-        .map_err(|_| "week anchor 年份非法".to_string())?;
+        .map_err(|_| format!("{kind} anchor 年份非法"))?;
     let month = anchor[5..7]
         .parse::<u32>()
-        .map_err(|_| "week anchor 月份非法".to_string())?;
+        .map_err(|_| format!("{kind} anchor 月份非法"))?;
     let day = anchor[8..10]
         .parse::<u32>()
-        .map_err(|_| "week anchor 日期非法".to_string())?;
-    NaiveDate::from_ymd_opt(year, month, day).ok_or_else(|| "week anchor 不是真实日期".to_string())
+        .map_err(|_| format!("{kind} anchor 日期非法"))?;
+    NaiveDate::from_ymd_opt(year, month, day).ok_or_else(|| format!("{kind} anchor 不是真实日期"))
 }
 
 fn first_of_month(year: i32, month: u32) -> Result<NaiveDate, String> {
@@ -2726,11 +2816,12 @@ pub fn get_system_metrics(state: tauri::State<'_, Arc<AppState>>) -> MetricsOut 
 #[cfg(test)]
 mod tests {
     use super::{
-        active_session_seconds, anchored_period_ranges, fill_period_days, is_idle_screen_process,
-        is_version_tag, last_input_from_idle, parse_atom_latest_release, pause_active_session,
+        active_session_seconds, anchored_period_ranges, clean_keyboard_reason, display_date,
+        fill_keyboard_days, fill_period_days, is_idle_screen_process, is_version_tag,
+        last_input_from_idle, parse_atom_latest_release, pause_active_session,
         resolve_no_foreground_pause, semver_gt, ActiveSession, MIN_SESSION_SECS,
     };
-    use crate::db::PeriodDay;
+    use crate::db::{KeyboardDay, KeyboardStatsOut, PeriodDay};
     use crate::tracker::RawApp;
     use chrono::{NaiveDate, NaiveDateTime};
 
@@ -3014,7 +3105,12 @@ mod tests {
             ("week", "2026-04-31"),
             ("week", "2026-11-18 "),
             ("week", ""),
-            ("day", "2026-11-18"),
+            ("day", "2026-11"),
+            ("day", "2026-02-29"),
+            ("day", "2026-04-31"),
+            ("day", "2026-1-18"),
+            ("day", ""),
+            ("quarter", "2026-11-18"),
         ] {
             assert!(
                 anchored_period_ranges(period, anchor, now).is_err(),
@@ -3024,11 +3120,128 @@ mod tests {
     }
 
     #[test]
-    fn future_month_and_week_anchors_are_rejected_without_fallback() {
+    fn keyboard_reason_strips_internal_markers_but_keeps_real_context() {
+        assert_eq!(
+            clean_keyboard_reason("permission_required: 需要输入监听权限".to_string()),
+            "需要输入监听权限",
+            "内部标记前缀不能进用户界面"
+        );
+        assert_eq!(
+            clean_keyboard_reason("unsupported: Wayland 会话".to_string()),
+            "Wayland 会话"
+        );
+        assert_eq!(
+            clean_keyboard_reason("启动键盘聚合线程失败: 资源不足".to_string()),
+            "启动键盘聚合线程失败: 资源不足",
+            "非标记错误要保留完整上下文，否则无法定位"
+        );
+    }
+
+    #[test]
+    fn keyboard_stats_ipc_carries_period_and_live_key_fields() {
+        let ranges = anchored_period_ranges("day", "2026-11-18", dt("2026-11-18 09:08:07"))
+            .expect("日周期应合法");
+        let out = KeyboardStatsOut {
+            status: "ready".to_string(),
+            period: "day".to_string(),
+            anchor: "2026-11-18".to_string(),
+            current_from: display_date(ranges.current.display_from),
+            current_to: display_date(ranges.current.display_to),
+            prev_from: display_date(ranges.prev.display_from),
+            prev_to: display_date(ranges.prev.display_to),
+            total_count: 3,
+            prev_total_count: 1,
+            delta_pct: 200.0,
+            // 复用同一个填充器：日周期必须只产出一天，否则 Top 10 与柱图会错位。
+            daily: fill_keyboard_days(
+                ranges.current.display_from,
+                ranges.current.display_to,
+                vec![KeyboardDay {
+                    date: "2026-11-18".to_string(),
+                    count: 3,
+                }],
+            ),
+            keys: vec![
+                crate::db::KeyCountOut {
+                    key_id: 44,
+                    count: 2,
+                },
+                crate::db::KeyCountOut {
+                    key_id: 4,
+                    count: 1,
+                },
+            ],
+            last_key_id: Some(44),
+            last_key_seq: Some(9),
+        };
+        let json = serde_json::to_value(&out).expect("键盘统计应可序列化");
+        assert_eq!(json["period"], "day");
+        assert_eq!(json["last_key_id"], 44);
+        assert_eq!(json["last_key_seq"], 9);
+        assert_eq!(json["daily"].as_array().map(|days| days.len()), Some(1));
+        assert_eq!(json["keys"].as_array().map(|keys| keys.len()), Some(2));
+        assert_eq!(json["keys"][0]["key_id"], 44);
+
+        let without_live = KeyboardStatsOut {
+            last_key_id: None,
+            last_key_seq: None,
+            ..out
+        };
+        let json = serde_json::to_value(&without_live).expect("无最近键位时也应可序列化");
+        assert!(json["last_key_id"].is_null());
+        assert!(json["last_key_seq"].is_null());
+    }
+
+    #[test]
+    fn current_day_compares_same_clock_window_against_yesterday() {
+        let now = dt("2026-11-18 09:08:07");
+        let ranges = anchored_period_ranges("day", "2026-11-18", now).expect("今天应合法");
+
+        assert_eq!(ranges.current.start, dt("2026-11-18 00:00:00"));
+        assert_eq!(ranges.current.end, now, "未过完的今天只统计到此刻");
+        assert_eq!(ranges.current.display_from, date("2026-11-18"));
+        assert_eq!(ranges.current.display_to, date("2026-11-18"));
+        assert_eq!(ranges.prev.start, dt("2026-11-17 00:00:00"));
+        assert_eq!(ranges.prev.end, dt("2026-11-17 09:08:07"));
+        assert_eq!(ranges.prev.display_to, date("2026-11-17"));
+        assert!(ranges.yoy.is_none(), "日视图不做同比");
+        assert_eq!(ranges.current_label, "今天");
+        assert_eq!(ranges.prev_label, "昨天");
+    }
+
+    #[test]
+    fn past_day_uses_two_complete_days() {
+        let ranges = anchored_period_ranges("day", "2026-11-04", dt("2026-11-18 09:08:07"))
+            .expect("过去某天应合法");
+
+        assert_eq!(ranges.current.start, dt("2026-11-04 00:00:00"));
+        assert_eq!(ranges.current.end, dt("2026-11-05 00:00:00"));
+        assert_eq!(ranges.current.display_to, date("2026-11-04"));
+        assert_eq!(ranges.prev.start, dt("2026-11-03 00:00:00"));
+        assert_eq!(ranges.prev.end, dt("2026-11-04 00:00:00"));
+        assert_eq!(ranges.current_label, "所选日");
+        assert_eq!(ranges.prev_label, "前一天");
+    }
+
+    #[test]
+    fn day_anchor_crosses_month_and_year_boundaries() {
+        let jan = anchored_period_ranges("day", "2026-01-01", dt("2026-06-01 10:00:00"))
+            .expect("元旦应合法");
+        assert_eq!(jan.prev.start, dt("2025-12-31 00:00:00"));
+        assert_eq!(jan.prev.display_from, date("2025-12-31"));
+
+        let mar = anchored_period_ranges("day", "2024-03-01", dt("2026-06-01 10:00:00"))
+            .expect("闰年 3 月 1 日应合法");
+        assert_eq!(mar.prev.display_from, date("2024-02-29"));
+    }
+
+    #[test]
+    fn future_period_anchors_are_rejected_without_fallback() {
         let now = dt("2026-11-18 09:08:07");
         assert!(anchored_period_ranges("month", "2026-12", now).is_err());
         assert!(anchored_period_ranges("week", "2026-11-23", now).is_err());
         assert!(anchored_period_ranges("month", "2027-01", now).is_err());
+        assert!(anchored_period_ranges("day", "2026-11-19", now).is_err());
     }
 
     #[test]

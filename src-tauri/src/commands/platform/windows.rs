@@ -30,6 +30,9 @@ impl PermissionBackend for Backend {
         PermissionStatus {
             accessibility: true,
             screen_capture: true,
+            // Windows 没有 TCC 这一层，键盘采集也不需要额外授权；false 表示「本平台无此项」，
+            // 前端只在 macOS 渲染输入监控那一行。
+            input_monitoring: false,
         }
     }
 

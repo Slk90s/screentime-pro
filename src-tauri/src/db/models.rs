@@ -120,6 +120,8 @@ pub struct RulePageOut {
 pub struct PermissionStatus {
     pub accessibility: bool,
     pub screen_capture: bool,
+    /// macOS「输入监控」是否已放行。非 macOS 恒为 false（该 OS 没有这一层授权，前端不展示）。
+    pub input_monitoring: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -188,6 +190,9 @@ pub struct KeyboardSummaryOut {
 #[derive(Debug, Clone, Serialize)]
 pub struct KeyboardStatsOut {
     pub status: String,
+    /// 回显请求周期，前端据此决定柱图形态（day 画 Top 10，week/month 画每日序列），
+    /// 不再靠 anchor 字符串长度反推。
+    pub period: String,
     pub anchor: String,
     pub current_from: String,
     pub current_to: String,
@@ -198,6 +203,9 @@ pub struct KeyboardStatsOut {
     pub delta_pct: f64,
     pub daily: Vec<KeyboardDay>,
     pub keys: Vec<KeyCountOut>,
+    /// 进程内最近按下的键位与序号，只用于热力图闪烁；未采集到时为 null。
+    pub last_key_id: Option<i32>,
+    pub last_key_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

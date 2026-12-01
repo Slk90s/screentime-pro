@@ -565,7 +565,7 @@ pub fn open_permission_settings() {
 /// 抽成参数，界面上每个权限都能真正清自己那一条。
 ///
 /// `pane` 取值与 `open_privacy_settings` 保持同一套词汇（`"screen_capture"` /
-/// `"accessibility"`），避免再引入第三套命名。缺省按屏幕录制 —— 与本模块历史行为一致，
+/// `"accessibility"` / `"input_monitoring"`），避免再引入第三套命名。缺省按屏幕录制 —— 与本模块历史行为一致，
 /// 且它是本应用真正必需的那一项（辅助功能只影响一个状态位）。
 ///
 /// 返回值是**给用户看的**结果文案：成功时带上清的是哪个服务，失败时原样带回
@@ -576,6 +576,8 @@ pub fn open_permission_settings() {
 pub fn reset_permission_for(pane: Option<&str>) -> Result<String, String> {
     let (service, label) = match pane {
         Some("accessibility") => ("Accessibility", "辅助功能"),
+        // 输入监控的 TCC 服务名是 ListenEvent（界面上叫「输入监控」，命名不同源）。
+        Some("input_monitoring") => ("ListenEvent", "输入监控"),
         _ => ("ScreenCapture", "屏幕录制"),
     };
     let out = crate::proc::hidden("/usr/bin/tccutil")

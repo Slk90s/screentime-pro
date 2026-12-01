@@ -4,6 +4,7 @@
 //! 修改历史：
 //!   - 2026-09-24 @v0.9.7: 重构 - 收口 macOS 文件打开、TCC 权限与 WebView2 兼容实现。
 //!   - 2026-10-26 @v1.2.10: 修复 - 屏幕录制状态改用双信号快照，避免预检误报未授权。
+//!   - 2026-12-01 @v1.2.15: 新增 - 输入监控权限位与 Privacy_ListenEvent 跳转锚点。
 
 use super::{OsOpenBackend, PermissionBackend, Webview2Backend};
 
@@ -58,12 +59,16 @@ impl PermissionBackend for Backend {
             // 调一次、窗口每次 focus 再调一次，属低频，可接受；**不要**把它接进
             // 1Hz/2Hz 轮询（那样才会每 2 秒 fork 两个进程）。
             screen_capture: crate::screenshot::macos::status_snapshot().permitted,
+            // 输入监听用官方预检即可：它是「本进程现在能不能建 listen-only tap」的真值，
+            // 且是纯系统调用（不像 status_snapshot 会 fork 子进程），focus 级频次无负担。
+            input_monitoring: crate::input::listen_event_granted(),
         }
     }
 
     fn open_privacy_settings(pane: Option<String>) {
         let anchor = match pane.as_deref() {
             Some("screen_capture") => "Privacy_ScreenCapture",
+            Some("input_monitoring") => "Privacy_ListenEvent",
             _ => "Privacy_Accessibility",
         };
         let _ = crate::proc::hidden("open")

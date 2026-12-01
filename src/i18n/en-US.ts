@@ -92,8 +92,11 @@ export default {
     allTooltip: "Merge data from all devices",
   },
   trends: {
+    day: "Day",
     week: "This week",
     month: "This month",
+    today: "Today",
+    lastDay: "Previous day",
     lastWeek: "Last week",
     lastMonth: "Last month",
     yoy: "Same period last year",
@@ -140,6 +143,8 @@ export default {
     noInput: "No key input in this period",
     topKeys: "Top keys",
     dailyTitle: "Daily key presses for {label}",
+    topDayTitle: "Top 10 keys for {label}",
+    justPressed: "just pressed",
     currentTotal: "Current period",
     prevTotal: "Previous period",
     keys: {
@@ -242,6 +247,7 @@ export default {
     shotShortcut: "Screenshot shortcut",
     shotShortcutHint:
       "Click the button, then just press the key combination you want (at least one of Ctrl / Alt / Shift / Win). Win+Shift+S is deliberately avoided (reserved by the built-in Windows Snipping Tool); pick another combo if it reports a conflict.",
+    shotShortcutShort: "Click the button, then press the combo — one modifier required.",
     shotShortcutRecording: "Press a key combination…",
     shotShortcutNeedModifier:
       "A shortcut needs at least one modifier (Ctrl / Alt / Shift / Win / ⌘), otherwise it would swallow a plain key.",
@@ -250,30 +256,40 @@ export default {
     shotAutoSave: "Also save to history on confirm",
     shotAutoSaveHint:
       "Off by default: confirm (✓ / Enter) only copies. When on, every confirm also writes a file into the screenshots folder.",
+    shotAutoSaveShort: "When on, every confirm also writes a copy to the screenshots folder.",
     shotOcrEngine: "Text recognition engine",
     shotOcrEngineSystem: "Standard",
     shotOcrEngineSystemDesc:
       "Built into the OS — no extra size, no download; loses text at small sizes and on dark backgrounds.",
+    shotOcrEngineSystemShort: "Built into the OS, no download; small text on dark backgrounds may be missed.",
     shotOcrEngineSystemVision:
       "Provided by macOS Vision — nothing to download, works out of the box and offline.",
+    shotOcrEngineSystemVisionShort: "macOS Vision — out of the box, works offline.",
     shotOcrEngineEnhanced: "Enhanced",
     shotOcrEngineEnhancedDesc: "On-device PaddleOCR models — far better on tiny text and dark backgrounds; fully offline.",
+    shotOcrEngineEnhancedShort: "On-device PaddleOCR — better on tiny text and dark backgrounds, fully offline.",
     shotOcrEngineReady:
       "Enhanced engine is ready ({mb} MB bundled). The first recognition loads the models (~2–3 s), then they stay in memory for instant response.",
+    shotOcrEngineReadyShort: "Ready — about {mb} MB bundled.",
     shotOcrEngineModelsMissing:
       "The enhanced engine's model files are missing (incomplete installation) — please reinstall the full version.",
+    shotOcrEngineModelsMissingShort: "Model files are missing — reinstall the full version.",
     shotOcrEngineChecking: "Checking engine resources…",
     shotOcrEngineSystemUnsupported:
       "The OS engine isn't available on this platform (Windows uses WinRT, macOS uses Vision) — please use the Enhanced engine.",
+    shotOcrEngineSystemUnsupportedShort: "No OS engine here — use the Enhanced engine.",
     shotOcrEngineDownloading:
       "The Enhanced engine's runtime library (~30–45 MB, SHA256-verified) isn't bundled: once you select it, it downloads automatically in the background the first time you open the capture overlay. Until it finishes, recognition asks you to retry shortly — no manual action needed.",
+    shotOcrEngineDownloadingShort: "Runtime (~30–45 MB) downloads in the background on first use.",
     shotExportStyle: "Default export style",
     shotRadius: "Default corner radius",
     shotRadiusHint:
       "Only the initial value for new captures; you can change the radius anytime from the toolbar while capturing.",
+    shotRadiusShort: "Initial value only — adjustable while capturing.",
     shotMaxCount: "History limit",
     shotMaxCountHint:
       "Older screenshots move to the system trash (not permanently deleted).",
+    shotMaxCountShort: "Oldest captures move to the system trash, not deleted.",
     shotDir: "Screenshots folder",
     shotOpenDir: "Open folder",
     shotDelay: "Delayed capture",
@@ -321,6 +337,7 @@ export default {
     permissionCenterDesc: "On macOS this app needs exactly one grant — Screen Recording. Everything else works without any permission",
     permScreenCapture: "Screen Recording",
     permAccessibility: "Accessibility",
+    permInputMonitoring: "Input Monitoring",
     permGranted: "Granted",
     permNotGranted: "Not granted",
     permGrant: "Grant",
@@ -329,6 +346,7 @@ export default {
     permRefresh: "Refresh",
     permScreenCaptureDesc: "Needed for screenshots and OCR; without it only app names are recorded — window titles are lost",
     permAccessibilityDesc: "Used for idle detection; without it every moment counts as active, tracking still works",
+    permInputMonitoringDesc: "Powers the keyboard key counter; after a denial macOS may stop prompting and may not list the app under Input Monitoring — use \"Reset & Restart\" on the right to trigger it again",
     permNotRequired: "No permission needed on this platform",
     permRevokedHint: "If the Accessibility toggle in System Settings is on but this still says not granted: the TCC entry points at a previous build's signature fingerprint. Click \"Reset & Restart\" on the right to clear this app's Accessibility entry, then enable it again after the restart.",
     permScreenCaptureRevokedHint: "If the Screen Recording toggle in System Settings is on but this still says not granted: the TCC entry points at a previous build's signature fingerprint. Click \"Reset & Restart\" on the right to clear this app's Screen Recording entry, then grant it again after the restart.",
@@ -383,6 +401,7 @@ export default {
     keyboardUnsupported: "Keyboard stats are not supported on this platform or desktop.",
     keyboardPermission: "Input Monitoring permission is required before collection can start.",
     keyboardRetry: "Retry after granting access",
+    keyboardSaveFailed: "The switch could not be saved — check the system Input Monitoring permission and try again.",
     keyboardClear: "Clear keyboard stats",
     keyboardClearTitle: "Clear all keyboard stats?",
     keyboardClearMsg: "This deletes all merged key counts and heatmap data. It cannot be undone.",

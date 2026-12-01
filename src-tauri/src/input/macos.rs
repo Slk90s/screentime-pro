@@ -1,5 +1,6 @@
 //! macOS 键盘事件监听：只产生 USB HID keyboard usage ID，不读取字符或上下文。
 //! 修改历史：2026-11-30 @v1.2.14 新增；补 FlagsChanged 修饰键与安全输入边界。
+//! 2026-12-01 @v1.2.15 修复：未授权时额外登记一次 tap，否则「输入监控」列表里根本没有本应用。
 
 use core_foundation_sys::base::{CFRelease, CFTypeRef};
 use core_foundation_sys::mach_port::{CFMachPortCreateRunLoopSource, CFMachPortRef};
@@ -96,7 +97,15 @@ pub(crate) fn spawn(callback: KeyCallback) -> Result<InputHookHandle, String> {
     if !unsafe { CGPreflightListenEventAccess() } {
         // SAFETY: 同上。即使系统立即授权，本次也返回明确错误，由用户重新开启采集。
         let granted = unsafe { CGRequestListenEventAccess() };
-        tracing::debug!(granted, "已请求 macOS 输入监听权限，本次不启动键盘采集");
+        // CGRequestListenEventAccess 只在「本安装首次调用」时弹框，被拒过一次后既不再弹、
+        // 也不把应用写进「输入监控」列表 —— 用户在系统设置里看不到开关，只能干等（v1.2.14 实机反馈）。
+        // 真正让列表出现条目的是创建 tap 这个动作本身，所以这里补一次「建好即释放」的探针 tap。
+        let listed = register_in_input_monitoring_list();
+        tracing::debug!(
+            granted,
+            listed,
+            "已请求 macOS 输入监听权限，本次不启动键盘采集"
+        );
         return Err(PERMISSION_REQUIRED.to_string());
     }
 
@@ -128,6 +137,41 @@ pub(crate) fn spawn(callback: KeyCallback) -> Result<InputHookHandle, String> {
 struct SharedState {
     // usize 避免裸指针影响句柄的 Send/Sync；锁同时保护 RunLoop 的借用有效期。
     run_loop: Mutex<Option<usize>>,
+}
+
+/// 当前进程是否已被授予「输入监控」权限。只读预检，不弹框、不写系统状态。
+pub(crate) fn preflight() -> bool {
+    // SAFETY: 无指针参数；API 自 10.15 起可用，覆盖项目支持的 macOS 版本。
+    unsafe { CGPreflightListenEventAccess() }
+}
+
+/// 创建随即释放一个 listen-only tap，用于把本应用登记进「输入监控」列表。
+///
+/// 不挂 RunLoop，因此系统不会向 callback 投递事件；callback 本身也只原样返回事件，
+/// 既不计数也不读取内容。返回值表示系统是否接受了这次 tap 创建。
+fn register_in_input_monitoring_list() -> bool {
+    // SAFETY: 常量组合合法；callback 无状态且只做「原样返回」，user_info 未使用。
+    let tap = unsafe {
+        CGEventTapCreate(
+            CG_HID_EVENT_TAP,
+            CG_HEAD_INSERT_EVENT_TAP,
+            CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+            CG_EVENT_MASK_KEY_DOWN,
+            Some(register_probe_callback),
+            ptr::null_mut(),
+        )
+    };
+    // OwnedCf 出作用域即 CFRelease；这一步只要系统记下「这个 App 请求过输入监听」。
+    OwnedCf::from_created(tap as CFTypeRef).is_some()
+}
+
+unsafe extern "C" fn register_probe_callback(
+    _proxy: CGEventTapProxy,
+    _event_type: u32,
+    event: CGEventRef,
+    _user_info: *mut c_void,
+) -> CGEventRef {
+    event
 }
 
 fn lock_run_loop(shared: &SharedState) -> MutexGuard<'_, Option<usize>> {

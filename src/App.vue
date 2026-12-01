@@ -175,8 +175,12 @@ const live = ref<CurrentForegroundOut>({
   window_title: null,
   session_seconds: 0,
 });
-// 系统权限状态
-const perm = ref<PermissionStatus>({ accessibility: true, screen_capture: true });
+// 系统权限状态：初值与「非 macOS 后端」的返回一致（前两项恒 true，输入监控恒 false）。
+const perm = ref<PermissionStatus>({
+  accessibility: true,
+  screen_capture: true,
+  input_monitoring: false,
+});
 
 // ===== v1.2.10（2026-10-26）：权限横幅的「已关闭」状态落盘 =====
 //

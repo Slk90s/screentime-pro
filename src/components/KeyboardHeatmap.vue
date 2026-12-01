@@ -1,6 +1,7 @@
 <!--
   键区热力图：按 USB HID 物理键位聚合，SVG 自适应布局，支持数值与键盘导航。
   修改历史：2026-11-30 @v1.2.14 新增。
+  2026-12-01 @v1.2.15 新增：接后端回传的「最近按下键位 + 序号」，让刚按的键在图上闪一下。
 -->
 <template>
   <section class="keyboard-heatmap">
@@ -26,6 +27,7 @@
       >
         <g v-for="(key, index) in layout" :key="`${key.id}-${index}`">
           <rect
+            :class="flashClass(key.id)"
             :x="key.x"
             :y="key.y"
             :width="key.width"
@@ -55,6 +57,11 @@
           <b>{{ keyName(inspected) }}</b>
           <span>{{ formatNumber(countOf(inspected.id)) }} · {{ percentage(inspected.id) }}</span>
         </template>
+        <!-- 键盘区横向可滚，闪一下就看不见的键（小键盘）在这里补个文字回执。 -->
+        <template v-else-if="flashedId !== null">
+          <b class="live-key">{{ keyLabel(flashedId) }}</b>
+          <span>{{ t("keyboard.justPressed") }}</span>
+        </template>
         <span v-else class="hint">{{ t("keyboard.inspectHint") }}</span>
       </div>
       <div v-if="isEmpty && !loading" class="empty">{{ t("keyboard.noInput") }}</div>
@@ -73,13 +80,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { keyLabel, localizedKeyName, topKeysByCount } from "../utils/keyLabel";
 import type { KeyCountOut } from "../types";
 
-const props = withDefaults(defineProps<{ keys: KeyCountOut[]; total: number; loading?: boolean }>(), {
-  loading: false,
-});
+const props = withDefaults(
+  defineProps<{
+    keys: KeyCountOut[];
+    total: number;
+    loading?: boolean;
+    /** 进程内最近一次按下的键位与序号（来自 `keyboard_stats`），序号变了才闪一次。 */
+    lastKeyId?: number | null;
+    lastSeq?: number | null;
+  }>(),
+  { loading: false, lastKeyId: null, lastSeq: null },
+);
 const { t } = useI18n();
 
 type KeySpec = { id: number; label: string; w?: number; h?: number };
@@ -152,12 +168,15 @@ const layout: PositionedKey[] = [
   ...row([
     { id: 0x53, label: "Num" }, { id: 0x54, label: "/" }, { id: 0x55, label: "*" }, { id: 0x56, label: "-" },
   ], 1.4, 19),
+  // v1.2.15 纠正：小键盘 1/2/3 与 7/8/9 两行的 usage id 之前写反了。
+  // HID 小键盘是递增的（0x59=1 … 0x61=9），`input/macos.rs`、`input/linux.rs` 两张
+  // 映射表也一致（如 macos `0x59 => 0x5f, // Keypad 7`），原布局会把「按 1」点亮成「7」。
   ...row([
-    { id: 0x59, label: "7" }, { id: 0x5a, label: "8" }, { id: 0x5b, label: "9" }, { id: 0x57, label: "+", h: 2 },
+    { id: 0x5f, label: "7" }, { id: 0x60, label: "8" }, { id: 0x61, label: "9" }, { id: 0x57, label: "+", h: 2 },
   ], 2.4, 19),
   ...row([{ id: 0x5c, label: "4" }, { id: 0x5d, label: "5" }, { id: 0x5e, label: "6" }], 3.4, 19),
   ...row([
-    { id: 0x5f, label: "1" }, { id: 0x60, label: "2" }, { id: 0x61, label: "3" }, { id: 0x58, label: "Enter", h: 2 },
+    { id: 0x59, label: "1" }, { id: 0x5a, label: "2" }, { id: 0x5b, label: "3" }, { id: 0x58, label: "Enter", h: 2 },
   ], 4.4, 19),
   ...row([{ id: 0x62, label: "0", w: 2 }, { id: 0x63, label: "." }], 5.4, 19),
 ];
@@ -171,13 +190,41 @@ const focusedIndex = ref<number | null>(null);
 const inspectedIndex = computed(() => hoveredIndex.value ?? focusedIndex.value);
 const inspected = computed(() => inspectedIndex.value === null ? null : layout[inspectedIndex.value]);
 const topKeys = computed(() =>
-  props.keys
-    .filter((key) => key.count > 0)
-    .slice()
-    .sort((a, b) => b.count - a.count || a.key_id - b.key_id)
-    .slice(0, 8)
-    .map((key) => ({ id: key.key_id, label: keyName({ id: key.key_id, label: "" }), count: key.count })),
+  topKeysByCount(props.keys, 8).map((key) => ({ id: key.key_id, label: keyLabel(key.key_id), count: key.count })),
 );
+
+// —— 实时按键闪烁 ——
+// 判据是「序号变了」而不是「键位非空」：同一键连按两次，id 不变但序号 +1，
+// 必须再闪一次。CSS 动画靠换 keyframes 名重启（同名不会重放），所以再交替一个 alt。
+const FLASH_MS = 700;
+const flashedId = ref<number | null>(null);
+const flashAlt = ref(false);
+let appliedSeq = 0;
+let flashTimer: number | null = null;
+
+watch(
+  () => [props.lastKeyId ?? null, props.lastSeq ?? 0] as const,
+  ([id, seq]) => {
+    if (id === null || seq === 0 || seq === appliedSeq) return;
+    appliedSeq = seq;
+    flashedId.value = id;
+    flashAlt.value = !flashAlt.value;
+    if (flashTimer !== null) clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => {
+      flashedId.value = null;
+      flashTimer = null;
+    }, FLASH_MS);
+  },
+);
+
+function flashClass(id: number): string {
+  if (id !== flashedId.value) return "";
+  return flashAlt.value ? "key-flash alt" : "key-flash";
+}
+
+onBeforeUnmount(() => {
+  if (flashTimer !== null) clearTimeout(flashTimer);
+});
 
 function countOf(id: number): number {
   return countMap.value.get(id) ?? 0;
@@ -194,12 +241,9 @@ function keyTextColor(id: number): string {
   return intensity > 0.72 ? "#fff" : "var(--text)";
 }
 function keyName(key: KeySpec): string {
-  if (key.id >= 0x04 && key.id <= 0x1d) return String.fromCharCode(65 + key.id - 0x04);
-  if (key.id === 0x2c) return t("keyboard.keys.space");
-  if (key.id === 0x28 || key.id === 0x58) return t("keyboard.keys.enter");
-  if (key.id === 0x2a) return t("keyboard.keys.backspace");
-  if (key.id === 0x2b) return t("keyboard.keys.tab");
-  return key.label;
+  // 先给需要翻译的键（空格/回车/退格/Tab），否则用布局表自己的字面标签，
+  // 最后才退到通用映射 —— 布局表是逐格摆出来的，不能被通用表覆盖。
+  return localizedKeyName(key.id) ?? (key.label || keyLabel(key.id));
 }
 function percentage(id: number): string {
   if (recordedTotal.value <= 0) return "0%";
@@ -230,10 +274,28 @@ function onKeyNavigation(event: KeyboardEvent): void {
 .keyboard-stage.loading { opacity: 0.58; }
 .keyboard-svg { display: block; width: 100%; min-width: 760px; height: auto; outline: none; }
 .keyboard-svg:focus-visible { filter: drop-shadow(0 0 3px rgba(255, 126, 39, 0.5)); }
+/* 实时按键闪烁：stroke 是表现属性，CSS 动画优先级更高，能盖掉 :stroke 绑定。
+   alt 只是换一份同名关键帧 —— 同一个键连按两次时，类名变了动画才会重放。 */
+.key-flash { animation: keyFlash 700ms ease-out both; }
+.key-flash.alt { animation-name: keyFlashAlt; }
+@keyframes keyFlash {
+  0% { stroke: #ff7e27; stroke-width: 9; stroke-opacity: 1; }
+  55% { stroke: #ff7e27; stroke-width: 5; stroke-opacity: 0.85; }
+  100% { stroke: #ff7e27; stroke-width: 3; stroke-opacity: 0; }
+}
+@keyframes keyFlashAlt {
+  0% { stroke: #ff7e27; stroke-width: 9; stroke-opacity: 1; }
+  55% { stroke: #ff7e27; stroke-width: 5; stroke-opacity: 0.85; }
+  100% { stroke: #ff7e27; stroke-width: 3; stroke-opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .key-flash, .key-flash.alt { animation: none; stroke: #ff7e27; stroke-width: 6; }
+}
 .loading-mask { position: absolute; inset: 0; display: grid; place-items: center; color: var(--brand); pointer-events: none; }
 .heatmap-footer { display: flex; align-items: center; justify-content: space-between; min-height: 24px; gap: 12px; }
 .key-inspector { display: flex; gap: 10px; color: var(--text-dim); font-size: 12px; }
 .key-inspector b { color: var(--text); }
+.key-inspector b.live-key { color: var(--brand); }
 .hint, .empty { color: var(--text-dim); font-size: 12px; }
 .top-keys h4 { margin: 0 0 8px; font-size: 13px; font-weight: 500; }
 .top-keys ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 16px; }

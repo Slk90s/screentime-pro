@@ -38,6 +38,8 @@ impl PermissionBackend for Backend {
         PermissionStatus {
             accessibility: true,
             screen_capture: true,
+            // X11 没有 TCC 这一层授权，输入监听恒「不适用」；前端只在 macOS 渲染该行。
+            input_monitoring: false,
         }
     }
 
