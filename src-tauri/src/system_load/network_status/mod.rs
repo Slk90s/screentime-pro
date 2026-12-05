@@ -3,13 +3,22 @@
 //! 原生接口信息最多每 10 秒刷新一次。HTTPS 探测只在 `snapshot()` 被调用且已到
 //! 采样时间时派生单飞后台任务，IPC 本身不等待网络；悬浮条隐藏后没有调用也就
 //! 没有新请求。失败只表示检测服务不可达，不等价于整台设备断网。
+//!
+//! ## 修改历史
+//!
+//! - 2026-12-04 @v1.2.16: 修复 - `measure_packet_loss()` 的 `ping` 子进程改走
+//!   `crate::proc::hidden`。此前是裸 `Command::new("ping")`：本程序是 GUI 子系统进程
+//!   （无控制台），Windows 在 spawn 控制台程序 `ping.exe` 时会**为子进程新建一个
+//!   控制台窗口**并显示出来 —— 用户观感就是「浮窗网络探测时黑框每隔 15 秒闪一次」
+//!   （`ping -n 4 -w 1000` 让窗口持续约 3~4 秒）。违反 `proc.rs` 模块头
+//!   「全库裸 `Command::new` 一律走 hidden」的约定（本模块是 v1.2.13 新增的，
+//!   当时没跟上）。macOS / Linux 上 `hidden` 等价于 `Command::new`，行为不变。
 
 pub mod platform;
 
 use platform::{Backend, LinkState, NativeBackend, NativeStatus};
 use std::collections::VecDeque;
 use std::net::{IpAddr, UdpSocket};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -400,7 +409,12 @@ fn measure_packet_loss() -> Option<f64> {
     let args = ["-c", "4", "-W", "1", PACKET_LOSS_HOST];
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     return None;
-    let output = Command::new("ping").args(args).output().ok()?;
+    // ⚠️ 必须走 proc::hidden（Windows CREATE_NO_WINDOW）：
+    // 本程序是 GUI 子系统进程（无控制台），裸 spawn 控制台程序 `ping.exe` 会让
+    // Windows **为子进程新建一个控制台窗口**并短暂显示 —— 用户观感就是「浮窗
+    // 网速探测时黑框每隔 15 秒闪一次」。proc::hidden 让子进程不分配控制台，
+    // stdout 仍走管道正常读取（见 proc.rs 模块头）。
+    let output = crate::proc::hidden("ping").args(args).output().ok()?;
     loss_from_ping_output(&String::from_utf8_lossy(&output.stdout))
 }
 

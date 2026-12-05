@@ -3,6 +3,12 @@
 //!
 //! ## 修改历史
 //!
+//! - 2026-12-05 @v1.2.16: 修复 - `sampling_loop` 新增**墙钟跳变检测**（全项目模块审核 F3）：
+//!   tokio interval 由单调钟驱动，系统睡眠/合盖期间进程冻结、无任何 tick，唤醒后第一拍
+//!   会把**整段睡眠时长**计进当前会话（idle 扣减只裁尾部空闲，裁不了中间空洞）。
+//!   现在每拍记录墙钟锚点，相邻两拍墙钟差 > `TICK_GAP_SECS`(60s) 即按上一拍收尾会话
+//!   （取上一拍与暂停点中更早者）。60s 远大于循环内任何阻塞点（网络分类 HTTP 超时秒级），
+//!   不会误伤「只是慢了几拍」。需真机合盖场景验证。
 //! - 2026-11-03 @v1.2.12: 重构 - 删除无消费者追踪命令；多盘卷列表透传；桌宠状态接 SQLite。
 //! - 2026-10-23 @v1.2.6:
 //!   ① `sampling_loop` 采集失败改为「状态翻转才记一条」——旧实现每 tick（2s）都打 WARN，
@@ -1345,6 +1351,12 @@ pub fn save_settings(
     Ok(true)
 }
 
+/// v1.2.16（F3）：墙钟跳变判定阈值（秒）。采样循环每 `SAMPLE_INTERVAL` 秒走一拍，
+/// 相邻两拍墙钟差超过该值即视为「进程被冻结过」——系统睡眠/合盖，或时钟被手动调前。
+/// 取 60s 而非 3×间隔：循环内最长阻塞点（`spawn_blocking` 网络分类查询）超时是秒级，
+/// 不可能阻塞 60 秒，因此超过该值只可能是睡眠/跳变，不会误伤「循环只是慢了几拍」。
+const TICK_GAP_SECS: i64 = 60;
+
 async fn sampling_loop(state: Arc<AppState>) {
     let mut ticker = tokio::time::interval(StdDuration::from_secs(SAMPLE_INTERVAL));
     let mut last_summary_minute: Option<i64> = None;
@@ -1361,6 +1373,10 @@ async fn sampling_loop(state: Arc<AppState>) {
     // 现在：`NoForeground` 降为 debug（属于正常状态）；其它错误仍 WARN；
     // 两种都做去重 —— 连续同类失败只记第一条，恢复时补一条「已恢复」。
     let mut last_fg_err: Option<String> = None;
+    // v1.2.16（F3）：上一拍的墙钟锚点。tokio interval 由单调钟驱动，系统睡眠期间
+    // 进程整体冻结、不产生任何 tick；唤醒后的第一拍里「会话起点→现在」会把**整段睡眠
+    // 时长**计进当前应用（idle 扣减只裁尾部空闲，裁不了中间空洞）。
+    let mut last_tick_wall: Option<DateTime<Local>> = None;
     loop {
         ticker.tick().await;
         let _tick = state
@@ -1370,6 +1386,28 @@ async fn sampling_loop(state: Arc<AppState>) {
         if !*state.tracking.lock().unwrap_or_else(|e| e.into_inner()) {
             break;
         }
+        let now = Local::now();
+        if let Some(prev) = last_tick_wall {
+            let gap = (now - prev).num_seconds();
+            if gap > TICK_GAP_SECS {
+                let finished = state
+                    .current
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some(active) = finished {
+                    tracing::warn!(
+                        gap_secs = gap,
+                        app = %active.app.process_name,
+                        "检测到墙钟跳变（系统睡眠或时钟调整），按上一拍收尾当前会话"
+                    );
+                    // 收尾点取「上一拍」与「暂停点」中更早者：暂停段本就不该计时。
+                    let end = active.paused_at.unwrap_or(prev).min(prev);
+                    finalize_active_session(&state, &active, end);
+                }
+            }
+        }
+        last_tick_wall = Some(now);
         let fg = match state.tracker.get_foreground_app() {
             Ok(a) => {
                 if let Some(prev) = last_fg_err.take() {
@@ -1414,7 +1452,6 @@ async fn sampling_loop(state: Arc<AppState>) {
             .idle_threshold
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let now = Local::now();
 
         // 🔴 v1.2.11（P1，2026-10-29）：锁屏 / 登录窗必须**结束当前会话**，不能计入使用时长。
         //

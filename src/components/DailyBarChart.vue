@@ -1,13 +1,18 @@
 <!--
   设计思路：用 Chart.js 按天堆叠各分类使用时长，结合周几标签、日均参考线和分类图例展示趋势。
-  修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+  修改历史：
+    - 2026-12-04 @v1.2.16: 修复 - 标题由 `summaries.length` 改为窗口口径 `days`：
+      窗口内没记录的日子不会出现在 summaries 里（今天没记录就是空数组），
+      用 length 会让标题变成「近 3 天」而窗口其实是 30 天。新增 `days` prop
+      （0 = 今天，用「今日使用时长」标题）。无数据时隐藏日均参考线。
+    - 2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
 -->
 <template>
   <!-- iOS 风格「按天」堆叠柱状图：每天一根柱，按分类着色堆叠；附周几标签与日均参考线 -->
   <section class="card">
     <div class="head">
-      <h3>{{ t("dailyBar.title", { n: summaries.length }) }}</h3>
-      <span class="avg">{{ t("dailyBar.avg", { dur: formatDuration(avgSeconds) }) }}</span>
+      <h3>{{ (props.days ?? 0) > 0 ? t("dailyBar.title", { n: props.days }) : t("dailyBar.todayTitle") }}</h3>
+      <span class="avg" v-if="summaries.length">{{ t("dailyBar.avg", { dur: formatDuration(avgSeconds) }) }}</span>
     </div>
     <div class="wrap"><canvas ref="cv"></canvas></div>
     <div class="legend" v-if="categories.length">
@@ -36,6 +41,11 @@ const props = defineProps<{
   byCategory: DayCategoryOut[];
   // 分类字典（提供颜色与名称）
   categories: CategoryOut[];
+  // 统计窗口天数：0 = 「今天」单日，N = 「近 N 天」。
+  // ⚠️ 标题必须用**窗口口径**而不是 `summaries.length`：窗口内没记录的日子
+  //    不会出现在 summaries 里（今天没记录就是空数组），用 length 会让标题
+  //    变成「近 3 天」而窗口其实是 30 天。
+  days?: number;
 }>();
 
 // 点击某天柱子：把日期回传给父组件（用于联动下方「当天详情」）

@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -81,7 +81,9 @@ fn system_proxy_enabled() -> bool {
     }
 
     // gsettings 可能不存在或卡住；直接调用并限时等待，不经 shell。
-    let mut child = match Command::new("gsettings")
+    // 走 proc::hidden：Linux 上等价于 Command::new，但保持「全库子进程一律 hidden」
+    // 的约定（Windows 侧同一调用会分配控制台窗口，见 proc.rs 模块头）。
+    let mut child = match crate::proc::hidden("gsettings")
         .args(["get", "org.gnome.system.proxy", "mode"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -288,7 +290,10 @@ fn parse_default_route(input: &str) -> Option<(String, u32)> {
 }
 
 fn wifi_band(interface: &str) -> Band {
-    let output = match Command::new("iw").args(["dev", interface, "info"]).output() {
+    let output = match crate::proc::hidden("iw")
+        .args(["dev", interface, "info"])
+        .output()
+    {
         Ok(output) if output.status.success() => output,
         _ => return Band::Unknown,
     };

@@ -1,124 +1,19 @@
 # ScreenTime Pro — 架构文档
 
 <!--
-备份记录：2026-09-04 备份至 bak/docs/ARCHITECTURE.md.bak（操作类型：局部更新 - 版本号对齐
-  v0.7.5、修正 IPC 命令名、补 classifier.rs / system_load/ 模块、更新桌宠文件树；
-  本文件为文档无 SemVer 版本号，版本声明跟随 tauri.conf.json）
-
-修改历史：
-  - 2026-12-01 @v1.2.15: 修复 - macOS 输入监听权限链路（未授权时补建一次 tap 让应用出现在「输入监控」、
-    权限中心新增该行与 `Privacy_ListenEvent` 跳转、`tccutil reset ListenEvent`、IPC 不再泄漏
-    `permission_required:` 内部标记串）；`get_keyboard_stats` 新增 `period` 回显与
-    `last_key_id` / `last_key_seq` 实时键位（内存态、不入库），日周期 `period="day"` 走
-    `day_period_ranges`；前端新增 `src/utils/keyLabel.ts` 统一 HID 键位命名。**IPC 仍为 99**（无新增命令）。
-  - 2026-11-30 @v1.2.14: 发布轮 - 头部版本声明与 §2/§7 的 IPC 计数按 `generate_handler!` 实测统一为
-    **99**（55 commands + 21 screenshot + 17 pet + 3 app_update + 2 float_window + 1 float_glass）；
-    上一轮只改了 §5 标题、漏改这三处，本轮补齐。玻璃配色与 Tooltip 文案改动不涉及模块结构。
-  - 2026-11-30 @v1.2.14: 新增 - 键盘输入统计（`key_usage_daily` + 5 条 IPC，默认关闭、只存 HID 键位次数）、
-    趋势页键盘热力子页、规则迁入设置并改服务端搜索分页（`get_rules` → `get_rules_page`，净 0）；
-    §5 命令表补键盘行并按 `generate_handler!` 实测把 IPC 94 → **99**。
-  - 2026-11-04 @v1.2.13: 新增 - 桌宠状态 SQLite、多盘、窗口 conf 单源与当前 IPC 94；同步发布候选说明。
-  - 2026-10-30 @v1.2.13: 修复 - 网络采样统一硬件优先/虚拟兜底与各接口独立差分，消除 VPN 重复计数和拓扑尖峰。
-  - 2026-10-30 @v1.2.13: 修复 - 导出死锁、计时、Linux 采集、macOS 泄漏、截图提交与前端并发竞态；新增独立磁盘查询。
-  - 2026-10-30 @v1.2.13: 新增 - 悬浮条网络详情与可选双端点 HTTPS 质量探测，IPC 95。
-  - 2026-10-30 @v1.2.13: 修复 - 二次审计回归清零，移除无消费者 show_float_window，IPC 94。
-  - 2026-11-02 @v1.2.12: 修正 - 全量按钮与死代码审计后重写 §3.3 当前模块树，移除已删除的 2D sprite 文件与旧拖拽描述。
-  - 2026-09-04 @v0.7.5: 修复 - 头部版本声明由 v0.7.0 更新为 v0.7.5（实际代码已是 v0.7.5）
-  - 2026-09-04 @v0.7.5: 修复 - §5 IPC 契约表命令名与实际代码不一致（list_rules→get_rules、
-    get_today_summary→get_overview、get_app_summaries→get_app_ranking）
-  - 2026-09-04 @v0.7.5: 新增 - §3.1 补 classifier.rs 与 system_load/ 两个模块地图条目
-  - 2026-09-04 @v0.7.5: 修正 - §3.3 桌宠文件树与 §11 文件清单同步至当前实际结构
-  - 2026-09-14 @v0.7.11: 修正 - 头部「最后更新」推进至 v0.7.11；§12 的 releaseBody 现值说明
-    由「仍是 v0.7.0 旧文案」更正为「当前为 v0.7.11 文案，但发版前仍须逐版改写」
-  - 2026-09-16 @v0.8.0: 新增 - 「屏幕截图」子系统（`screenshot/` 模块、`capture` 窗口、
-    `screenshots` 表、10 个 IPC 命令）；桌宠点击穿透重写（`pet/hit_mask.rs` 32×32 alpha 命中网格
-    + 全局光标轮询）；macOS 前台全屏真识别（CGWindowList / CGDisplayBounds）；依赖 windows 0.58→0.62
-  - 2026-09-16 @v0.8.0: 修订 - 截图遮罩窗由「透明透桌面」改为「**冻结帧 + 标注画布**」：
-    新增 IPC `screenshot_frame`（截图上交 11 个、总数 77→78）；`screenshot_commit` 改收前端合成 PNG；
-    `screenshot_set_config` 改返 `ApplyResult`（快捷键注册失败可回传）；删除 `compose_export` /
-    `sd_rounded_box`（合成职责移交前端 canvas）。§3.1 / §5 / §11 计数同步。
-  - 2026-09-17 @v0.8.1: 新增 - 「取字」子模块 `screenshot/ocr.rs`（Windows WinRT `Windows.Media.Ocr`，
-    离线；COM 与 WinRT 调用必须同线程 → `spawn_blocking` + `CoInitializeEx(COINIT_MULTITHREADED)`）；
-    新增 IPC `screenshot_ocr` / `screenshot_copy_text`（截图上交 13 个、总数 78→**80**）；
-    依赖 windows crate 增特性 `Media_Ocr` / `Graphics_Imaging` / `Storage_Streams` /
-    `Globalization` / `Foundation` / `Win32_System_Com`。§3.1 / §5 / §11 计数同步。
-  - 2026-09-17 @v0.8.1: 修正 - 标注工具去重（删「模糊（打码）」，与「马赛克」功能重复）；
-    工具栏按钮仍 13 个（删 1 加 1）。
-  - 2026-09-17 @v0.8.2: 新增 - 浮窗截图按钮（可见条件 = 截图开启 && 浮窗开启，走 1Hz 配置轮询
-    **零新增 IPC**，总数保持 80）；桌宠右键菜单 ↔ 设置页状态同步。
-  - 2026-09-18 @v0.9.0: 新增 - 取字「增强引擎」`screenshot/ocr_onnx.rs`（PaddleOCR v4 det/rec，
-    ONNX，跨平台）+ 引擎调度 `screenshot/ocr_engine.rs`（`EngineKind` / `EnginePaths::resolve`
-    多候选探测 / `ocr_engine_info` IPC）；截图上交 14 个、总数 80→**81**。**资源分发改为分平台**：
-    Windows 运行库+模型随包；macOS / Linux 模型随包、运行库 `download_runtime_lib_if_missing()`
-    首次使用时后台下载（默认源 GitHub Release `ocr-runtime`，`SD_OCR_DOWNLOAD_BASE` 可覆盖，
-    带 SHA256 校验）。§12 的 releaseBody 现值说明更新为「v0.9.0 文案」。
-  - 2026-09-18 @v0.9.0: **重切补充** - macOS「标准」取字引擎落地：`screenshot/ocr_vision.rs`
-    （系统 Vision `VNRecognizeTextRequest`；objc2 0.6 / objc2-vision 0.3 —— 与 Tauri 已引入的
-    objc2 谱系**同代**，零新增版本谱系）。`ocr.rs` 降为「系统引擎的平台分发壳」
-    （Win→WinRT / mac→Vision / Linux 明确降级）；`system_engine_available()` 在 macOS 为真，
-    `default_engine()` 在 macOS 由此回落 `system` —— **mac 开箱取字、零下载**。
-    `EngineInfo` 增 `system_engine` / `enhanced_models_ready` / `enhanced_runtime_ready`：
-    把「模型齐备」与「运行库就绪」**拆成两个字段**，修掉 macOS 上「增强」被永久锁死的死锁
-    （前端判据由 `enhanced_ready` 改为 `enhanced_models_ready`）。**IPC 总数不变（仍 81）**。
-    同批合并进重切版：mac / Linux 取字**三重不可用**修复（运行库落盘路径曾返回目录而非文件名
-    → 运行库永远落不了盘；下载超时过短；平台感知默认引擎 + 存量配置自愈）。
-    **本版为同名 tag 重切**：v0.9.0 首发版对 macOS / Linux 的取字链路不可用，故修复后重切发布。
-  - 2026-10-29 @v1.2.12: 新增 - 桌宠整改批次 1/2 落地（`REMEDIATION-PLAN-2026-10-29.md`）。
-    §3.1 补 `pet/drag.rs`（macOS / 兜底路径的 Rust 侧拖拽循环）与 `window_bounds.rs`
-    （float 与 pet 共用的离屏几何 util）两行，并更新 `pet/hit_mask.rs` 行（Linux X 连接缓存 +
-    「`RustConnection` 无 `Clone`」这条探针实锤）；§5 补「桌宠拖拽（`pet::drag`）」IPC 行；
-    §9 加两条不变量（**非主线程循环只准投递不准查询窗口 getter**、拖拽期窗口保持静态）；
-    §11 文件树补 `window_bounds.rs` 与 capabilities 全部 5 个文件（旧文档只写了 capture.json）。
-    **IPC 89→91 是重新数出来的**（48+22+14+3+3+1），不是照文档递推 —— 本文件 2026-10-25
-    那条记账纠正讲的就是这件事。头部版本声明推进至 v1.2.12，v1.2.11 段按「只留当前版全量 +
-    上一版压缩」收成 6 行。
-  - 2026-10-27 @v1.2.11: 新增 - 「应用内自动升级」子系统。新模块 `src-tauri/src/app_update.rs`
-    （与 `commands::check_for_update` **并存不替代**：后者只告知新版本并跳浏览器，前者真的下装）；
-    前端 `src/api/appUpdate.ts` + 设置页 `nativeUpdate` 分支；IPC 85→**88**
-    （`app_update_supported` / `check_app_update` / `install_app_update`）。平台门控
-    `install_supported()`：Windows nsis/msi、Linux 仅 AppImage、macOS 主动关闭。
-    §3.1 / §5 / §11 计数同步为 88；§5 新增「应用内升级」行。
-  - 2026-10-27 @v1.2.11: 修复 - macOS「辅助功能已授权却报未授权」（P0，三层叠加）。
-    设置页提示条件写反；「重置并重启」只清 `ScreenCapture` 不清 `Accessibility`（`tccutil reset`
-    的**服务名按服务不同且大小写敏感**）→ 按服务分流并给辅助功能行补独立重置入口；
-    真因是 TCC 按进程快照 + ad-hoc 签名 cdhash 每次 CI 都变（记录按「路径 + cdhash」绑定）。
-    同时确认辅助功能**非功能必需**（空闲检测走 `CGEventSourceSecondsSinceLastEventType`），
-    未授权不影响计时准确性。
-  - 2026-10-27 @v1.2.11: 构建 - updater 依赖钉死 `=2.12.0`（实测 2.13.0+ 要 Rust 1.90 +
-    edition 2024，裸写 `"2"` 会解析到 2.14.x 直接编不过）；`tauri.conf.json` 增
-    `bundle.createUpdaterArtifacts` 与 `plugins.updater`（pubkey 是**公钥内容**不是路径）。
-    CI：三个 `tauri-action` 一律 `includeUpdaterJson: false`（`uploadUpdaterJson` **不是真实
-    输入名**，会被静默忽略导致三平台互相覆盖），改由独立 `updater-json` job 汇总；
-    新增 `.github/scripts/gen_latest_json.py`；`pub_date` 严格 RFC3339（解析错误变 `DeError`
-    会中断整个检查）。`.gitignore` 的 `scripts/` 改为 `/scripts/`（会吞掉 `.github/scripts/`）。
-  - 2026-10-26 @v1.2.10: 修复 - macOS 交互体验专项（六修复 + 一新增，Windows / Linux 零功能改动）。
-    a) 浮窗浅色外观反色（白字 1.36:1 → 全过 AA），只挂 `.has-blur` 即仅 macOS；
-    b) 浮窗高度/圆角归一到单一源（Rust `set_size`），修「底部露 8px 材质 + 纵向双弧」；
-    c) 菜单栏图标改 template 剪影（浅色栏 1.91:1 → 跟系统染色）+ 新增 `trayTemplate*.png`；
-    d) 更新检测三成因（只查一次 / 时间戳烧掉窗口 / `system-proxy` 丢失）+ 三通道抓取；
-    e) 权限弹窗反复弹（启动预请求 + 单信号判据 + focus 回调非边沿触发）；
-    f) 浮窗材质层只增不减（`window-vibrancy` apply 不去重、clear 一次只摘一层）；
-    g) 新增设置页权限中心；⑧ `tauri.conf.json` float 窗口补 x/y（height/minHeight 刻意维持 36）。
-    头部「最后更新」推进至 v1.2.10；§1 当前版本号同步；§5 IPC 表「权限」行补 `screen_capture`
-    字段与双信号口径说明。IPC 总数不变（**85**）。
-  - 2026-10-20 @v1.2.1: 修复 - 三处跨平台实机问题（前两处 Windows，第三处 macOS）。
-    a) 「状态栏开了却看不到」：localStorage `float_pos` 存的是副屏还在时的负坐标，副屏移除后
-       被无校验恢复，窗口离屏（实测物理 (-695,159)，单屏 1536×864）。`float_window.rs` 新增
-       `clamp_to_visible_area`，show/move/resize 后用**物理像素**枚举显示器，重叠不足窗口宽 1/3
-       即回落主屏右上角。
-    b) 「记录中 screentime-pro · ScreenTime Float」：辅助窗口与主窗口同进程同 exe，在其上按下
-       （浮窗 startDragging）会短暂成为前台，旧实现无差别采集入库（macOS 浮窗不夺 frontmost）。
-       `tracker/windows.rs` 新增 `SELF_HELPER_TITLES` 标题过滤，命中即 NoForeground 跳过；
-       主窗口不过滤。
-    c) 「macOS 状态灯恒定橙色不变色」：v1.2.0 负载取 peak=max(cpu,mem)，macOS 内存长期
-       70~80%（wired/compressor/文件缓存，系统常态）把峰值钉在橙档、CPU 回落不变绿。
-       `float/FloatBar.vue` 的 loadLevel 改为 CPU 瞬时主信号，mem < 80%（MEM_WARN）不参与、
-       ≥80% 才抬升档位；五档阈值不变。IPC 总数不变（82）。
+文档说明（2026-12-01 @v1.2.15 精简）：
+  - 本文是**架构基线**（模块地图 / IPC 契约 / 数据流 / 不变量），只反映**当前版本**的结构。
+  - 逐版本改动过程不再在本文维护：看 `CHANGELOG.md`（本地留底）与 `git log`；对外 Release Notes 见
+    https://github.com/Slk90s/screentime-pro/releases
+  - 原逐版修改历史（v0.7.5 ~ v1.2.15）完整留底于 `bak/doc-slim-20261201/ARCHITECTURE.md`。
+  - 改本文前先备份到 `bak/`（见 `bak/MANIFEST.md`）。
+  - **IPC 命令数以 `generate_handler!` 实测为准，禁止照文档递推**（历史上多次对不上）。
+  - 文档无 SemVer 版本号，版本声明跟随 `src-tauri/tauri.conf.json`。
 -->
 
 > 目的：给项目维护者与其他 Agent 提供"一张图看懂全貌"和"改哪里、不改哪里"指南。  
 > 与 README 区别：README 是用户面（怎么装、怎么用），本文件是工程面（怎么搭、怎么扩）。  
-> 最后更新：2026-12-01（同步至 **v1.2.15**，当前工作区 IPC **99**，本轮无新增命令与 DDL 变更）。
+> 最后更新：2026-12-05（同步至 **v1.2.16**，当前工作区 IPC **99**，本轮无新增命令；**DDL 有变更**：迁移 v1 DROP 死表 `daily_summaries` 与冗余索引 `idx_apps_proc`，老库启动自动升级）。
 > 本版覆盖：macOS「输入监控」权限链路（探针 tap 把应用登记进系统列表 + `Privacy_ListenEvent` 跳转 +
 > `input_monitoring` 权限位 + 缺权限不再假写开关）、键盘统计 `period="day"` 按天选期与进程内实时键位闪烁、
 > 趋势柱图按需重绘（签名与数值双比对）、设置页截图卡长文案迁入 Tooltip、`src/utils/keyLabel.ts` 统一 HID 键位命名。
@@ -177,7 +72,7 @@
 > Linux 分支走上述探针（正证 exit 0 + 反证 exit 101）。
 > IPC 对账 **91 = 91**（48 commands + 22 screenshot + 14 pet〔窗口/菜单 9 + 命中 3 + 拖拽 2〕
 > + 3 float_window + 3 app_update + 1 float_glass）；⚠️ 89→91 是**重新数出来的**，不是照文档递推。
-> 当前 v1.2.15 仍为 **99 = 99**（55 commands + 21 screenshot + 17 pet + 2 float_window + 3 app_update + 1 float_glass），在 v1.2.13 的 94 之上加键盘统计 5 条（`get_rules` → `get_rules_page` 只是改名，净 0）；「定义 99」按各文件 `#[tauri::command]` 求和、与 `generate_handler!` 注册项数一致（源码里另有 2 处该字符串出现在注释中，须排除）。v1.2.15 只给既有命令加返回字段，**净 0**。
+> 当前 v1.2.16 仍为 **99 = 99**（55 commands + 21 screenshot + 17 pet + 2 float_window + 3 app_update + 1 float_glass），在 v1.2.13 的 94 之上加键盘统计 5 条（`get_rules` → `get_rules_page` 只是改名，净 0）；「定义 99」按各文件 `#[tauri::command]` 求和、与 `generate_handler!` 注册项数一致（源码里另有 2 处该字符串出现在注释中，须排除）。v1.2.15 / v1.2.16 均只改既有命令内部行为，**净 0**。
 > 真机验收（发版前必做）：Windows 拖动桌宠后运行日志 grep `原生拖拽不可用` **0 命中**；
 > 杀进程重启后桌宠按上次位置出现；把持久化位置手改 `(-5000,-5000)` 重启应落回可见区；
 > macOS 三条用例（快速横甩 400px 且光标一度离开宠物矩形 / 帧延迟对比 / 拖拽中光标出体后穿透态正确）。
@@ -197,7 +92,7 @@
 
 跨平台应用使用时长追踪（macOS / Windows / Linux），对标 iOS「屏幕使用时间」。**数据 100% 本地（SQLite bundled），零上传，隐私优先**。
 
-栈：**Tauri 2 + Rust + Vue 3 + TypeScript + Vite + Chart.js 4 + vue-i18n 9**。当前版本 **v1.2.15**（详见 [`RELEASE.md`](RELEASE.md)）。
+栈：**Tauri 2 + Rust + Vue 3 + TypeScript + Vite + Chart.js 4 + vue-i18n 9**。当前版本 **v1.2.16**（详见 [`RELEASE.md`](RELEASE.md)）。
 
 > ⚠️ 本节版本号在 v0.7.0 → v0.7.5 期间**长期未更新**（曾停留在 v0.7.0），与 `tauri.conf.json` 脱节。
 > 版本号唯一真实来源是 **`src-tauri/tauri.conf.json` 的 `version`**，改版本时务必回来同步本节。
@@ -416,13 +311,13 @@ Rust 端在 `commands.rs` / `pet/` 定义，**在 `lib.rs` 的 `generate_handler
 |----|--------|------|
 | `apps` | id, name, process_name(UNIQUE+platform), exe_path, icon_blob, category_id, platform | 应用主表（每进程每平台一行） |
 | `sessions` | id, app_id(FK), start_at, end_at, duration_seconds, date, window_title, device | 主采样表（append-only，每次使用一段） |
-| `daily_summaries` | id, date, app_id, total_seconds, session_count(UNIQUE date+app_id) | 日聚合缓存（Dashboard/Trends 用） |
+| `key_usage_daily` | device+date+key_id(联合 PK), count, updated_at | 键盘按日聚合（v1.2.14 新增；updated_at 供导入合并取较新快照） |
 | `categories` | id(TEXT PK), name, color | 归类字典（social/productivity/...） |
 | `classification_rules` | id, field(process_name/window_title/exe_path/bundle_id/name), match_type(contains/equals/prefix/suffix/regex), pattern, category_id, priority, enabled | 自动归类规则（约 40 条种子） |
-| `settings` | key(TEXT PK), value | 简单键值配置（如 autostart 用户偏好、截图配置 `screenshot_config`） |
+| `settings` | key(TEXT PK), value | 简单键值配置（autostart、截图配置、设备名 `device_name:{id}`、**桌宠状态 `pet_state`**、更新节流戳等） |
 | **`screenshots`** | id, file_name, width, height, bytes, created_at, device | **v0.8.0 新增**：截图历史元数据（文件实体在 `<app_data_dir>/screenshots/`，FIFO 超限移入系统回收站；索引 `idx_screenshots_created`） |
 
-**注意**：桌宠状态（开关/位置/喂食/好感度）**不落 SQL**，由前端 `petStore` 经 Pinia persist 写入 `localStorage`，跨窗口通过 `localStorage` 共享。**新功能若需持久化表，先在 `sql/` 加迁移文件，db/mod.rs 注册到迁移队列。**
+**注意**：桌宠状态自 **v1.2.12 起已迁 SQLite**（`settings.pet_state`，见 `pet/state.rs`：SQLite 为唯一真源，localStorage 仅作首次迁移来源，幂等 `set_setting_if_absent`）。~~daily_summaries 日聚合缓存表~~ 为死表（v1.2.5 停写），**v1.2.16 迁移 v1 已 DROP**。**schema 变更机制（v1.2.16 起）**：`sql/schema.sql` 只承载幂等基线（只加不删）；破坏性/一次性变更在 `db/mod.rs::migrate()` 追加 `if version < N` 块并盖 `PRAGMA user_version`，每个迁移恰好执行一次。
 
 ---
 
@@ -641,8 +536,8 @@ sql/                     ← SQLite 迁移（已恢复入库，为数据库唯�
 | 各版本 `NOTES.md` | 发布说明草稿（**需人工**回填到 `build.yml` 的 `releaseBody`，见下） |
 
 > ⚠️ `build.yml` 的 `releaseBody` 是**硬编码死文本**，不会自动跟随版本。
-> 当前仓库三份（windows / linux / macos job）为 **v1.2.15 的文案**，逐字节相同（各 **1426 字节 / 16 行**，
-> SHA256 `dadb28e650a255bc07815367d9d9d602d6051fc1e9cfa9a4bdd94f2a31cfc78e`）。
+> 当前仓库三份（windows / linux / macos job）为 **v1.2.16 的文案**，逐字节相同（各 **1612 字节 / 16 行**，
+> SHA256 `b50c6378df5779083da0d6cad498ea40da5168317a6e2637db5fa9e5f4c82e11`）。
 > 每次发版前必须手动替换为本版内容，否则线上 Release Notes 显示旧版本的内容。
 > 模板与完整流程见 [`RELEASE.md`](RELEASE.md) §3.1 / §5。
 

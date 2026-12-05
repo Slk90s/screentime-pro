@@ -4,7 +4,7 @@
 //! 数据库文件位于应用数据目录（macOS: ~/Library/Application Support/com.screentime.pro/screentime.db）。
 //! 建表语句见 `sql/schema.sql`，分类种子见 `sql/seed_categories.sql`，规则种子见 `sql/seed_rules.sql`。
 //!
-//! ## daily_summaries 已停写（2026-10-22 @v1.2.5）
+//! ## daily_summaries 死表已删除（v1.2.5 停写 → v1.2.16 DROP）
 //!
 //! `daily_summaries` 原本是 `(date, app_id)` 的预聚合表，每次 `insert_session`
 //! 与备份导入都会额外跑一条 UPSERT 维护它。**但全仓库自始至终没有任何 SELECT 从它读**：
@@ -12,13 +12,51 @@
 //! （见本文件 `get_daily_summaries` 实现）。也就是说这张表只写不读，
 //! 每笔记录白白多付一次写放大 + B-tree 维护 + WAL 帧增长。
 //!
-//! 处置：**停写**（两处 INSERT 已移除），**保留表结构与 `prune_old` 的 DELETE**——
-//! 老库里的历史行继续留着不碍事（无人读），将来若真要做预聚合可直接复用该表。
-//! ⚠️ 若将来启用预聚合，必须同时补 `device` 列并同步补齐所有读取路径，
-//!    否则会重现「按设备清理 / 多设备合并统计错乱」的问题（旧注释曾提及此隐患）。
+//! 处置演进：v1.2.5 停写并保留表（当时判断「留着不碍事、将来可复用」）；
+//! v1.2.16 全项目模块审核确认 7 个版本内无任何复用迹象，且 `prune_old` 的残留
+//! DELETE 是它唯一的活引用——随迁移 v1 一并 **DROP TABLE** 并删除该 DELETE。
+//! ⚠️ 若将来真要启用预聚合，按全新表设计（必须含 `device` 列），不要试图从旧库找回——
+//!    旧表既缺 device 维度也早已是停写前的过期快照。
+//!
+//! ## 范围窗口口径（2026-12-04 @v1.2.16）
+//!
+//! 「近 N 天」在这层有**五个**查询实现（总览 / App 排行 / 每日汇总 / 每日分类 /
+//! 键盘摘要），此前它们的口径互不一致，且都把 SQLite 的 `date('now')` 当成「今天」：
+//!
+//! - `date('now')` 是 **UTC** 日期，而 `sessions.date` / `key_usage_daily.date`
+//!   存的都是**本地日期**（写入侧一律 `Local::now()`）。UTC+8 的 00:00–08:00
+//!   （UTC 还停在前一天）与 UTC-5 的 20:00–24:00（UTC 已跑到下一天）会差一天：
+//!   窗口整体偏移一天，「今天」查不到今天的记录，分类数据甚至整块漏掉。
+//! - 窗口写法 `-N days`（起点 = N 天前）实际是 **N+1 天**，与「近 N 天」的标称对不上；
+//!   键盘摘要写的是 `-(N-1)`，于是同一页面上总览/排行与键盘次数的窗口还差一天。
+//! - `get_daily_summaries` 用 `ORDER BY date DESC LIMIT N`，取的是「最近 N 个
+//!   **有记录**的日」：会画出窗口之外的更早日期，且今天没记录时显示昨天。
+//!
+//! 现统一为：**本地日历窗口 `[today-(N-1), today]`（闭区间，恰好 N 天）**，
+//! 边界由 Rust 计算后作为参数绑定（`local_range_start` / `local_today`），
+//! SQL 里不再出现 `date('now')`。「今天」没有记录就返回空（诚实），不退回昨天。
 //!
 //! ## 修改历史
 //!
+//! - 2026-12-05 @v1.2.16: 重构 - 引入 **`PRAGMA user_version` 版本化迁移**（迁移 v1）：
+//!   DROP 死表 `daily_summaries`（v1.2.5 停写，唯一残留引用 prune_old 的 DELETE 一并移除）
+//!   与冗余索引 `idx_apps_proc`（与 UNIQUE(process_name,platform) 隐式索引重复）；
+//!   `schema.sql` 同步移除二者定义，并声明「基线只加不删，破坏性变更走版本化迁移」。
+//!   新增 1 条迁移回归测试（旧库对象被清 / 版本号盖戳 / 重放幂等）。**DDL 有变更**。
+//! - 2026-12-05 @v1.2.16: 修复 - 全项目按模块审核的三项（同属「时间口径」家族）：
+//!   ① `get_hourly_buckets` 的小时桶由 `strftime('%H', start_at)` 改为
+//!   `substr(start_at, 12, 2)`——SQLite 会把带 `+08:00` 偏移的时间**先归一到 UTC**
+//!   再格式化（实测 23:30+08:00 → 15），整张 24 小时分布图偏移一个时区差；
+//!   ② `period_summary` / `period_daily` 共 5 处 `start_at` 边界比较套 `datetime()`
+//!   归一——旧字符串字典序比较跨偏移误序（实测 `'01:00+09:00' >= '00:30+08:00'`
+//!   为真，实际前者早 30 分钟），影响趋势页周/月同比与跨时区设备合并；
+//!   ③ `import_data` 整体包进单事务——此前逐条 autocommit，中途失败留半截导入。
+//!   新增 2 条回归测试（墙钟小时桶 / 跨偏移区间边界）。**IPC 数量不变，DDL 不变**。
+//! - 2026-12-04 @v1.2.16: 修复 - 五个范围查询统一为本地日历窗口 `[today-(N-1), today]`
+//!   （消除 UTC `date('now')` 与本地日期混用、`-N` 多算一天、键盘摘要 `-N+1` 与其余不一致、
+//!   每日汇总「最近 N 个有记录的日」四个问题）；新增 `local_today` / `local_range_start`
+//!   两个 helper 与 3 条回归测试（窗口恰好 N 天 / 今天无记录返回空 / 每日汇总与每日分类
+//!   日期集合一致）。**IPC 数量不变**（命令签名未动），**DDL 不变**。
 //! - 2026-10-22 @v1.2.5: 停写 `daily_summaries`（理由见上）——每笔记录少一次写放大。
 //! - 2026-10-23 @v1.2.6: 连接级加固（`AppDb::open`）——设 `busy_timeout=5s` 避免撞锁即丢；
 //!   设 `wal_autocheckpoint=256` + `journal_size_limit=1MB` 收敛 WAL 体积；启动时回读
@@ -39,6 +77,34 @@ use std::sync::Mutex;
 
 use crate::classifier::{classify_app, Rule};
 use crate::tracker::platform::RawApp;
+
+/// 本地「今天」（YYYY-MM-DD）。
+///
+/// ⚠️ **绝不能用 SQLite 的 `date('now')` 代替** —— 那是 **UTC** 日期，而
+/// `sessions.date` / `key_usage_daily.date` 存的都是**本地日期**（写入侧一律用
+/// `Local::now()`，见 `commands.rs::insert_session` 与 `input/mod.rs` 的聚合）。
+/// 两者在 UTC+8 的 00:00–08:00（UTC 还停在前一天）与 UTC-5 的 20:00–24:00
+/// （UTC 已跑到下一天）相差一天，会让「近 N 天」窗口整体偏移一天、
+/// 「今天」查不到今天的记录、甚至把今天的分类数据整块漏掉。
+///
+/// 故所有范围窗口的边界一律由 Rust 算好后**作为参数绑定**，SQL 里不再出现
+/// `date('now')`。
+fn local_today() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// 近 N 天的**本地**日期下界（闭区间 `[today-(N-1), today]`，共 N 天）。
+///
+/// ⚠️ N 是**天数**而非天数差：旧 SQL 写的是 `date('now','-N days')`，那是
+/// 「N 天前」作起点 → 实际窗口有 N+1 天，与「近 N 天」的标称口径对不上。
+/// 这里统一为 N 天，五个范围查询（总览 / 排行 / 每日汇总 / 每日分类 / 键盘摘要）
+/// 共用同一条边界，页面上几个数字才是同一个时间窗。
+fn local_range_start(days: u32) -> String {
+    let span = days.max(1) as i64;
+    (Local::now() - Duration::days(span - 1))
+        .format("%Y-%m-%d")
+        .to_string()
+}
 
 /// 单个待写入会话，避免把多个独立字段散成一长串位置参数。
 pub struct NewSession<'a> {
@@ -150,6 +216,26 @@ impl AppDb {
                 [],
             )?;
         }
+        // ── v1.2.16（2026-12-05）：PRAGMA user_version 版本化迁移 ──
+        //
+        // 上面的「IF NOT EXISTS 重放 + 列探测」只支持**加**，无法承载 DROP / 改列 /
+        // 数据回填这类破坏性或一次性变更。从本版起引入 user_version：每个迁移恰好
+        // 执行一次，之后重开库直接跳过；新迁移 = 追加 `if version < N` 块并更新目标版本。
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap_or(0);
+        if version < 1 {
+            // v1：清理两项历史债（定义已从 schema.sql 同步移除，此步负责存量库）——
+            // ① daily_summaries：v1.2.5 起停写的死表，全库唯一残留引用（prune_old 的
+            //    DELETE）已随本迁移一并移除；
+            // ② idx_apps_proc：与 UNIQUE(process_name, platform) 的隐式索引完全重复。
+            conn.execute_batch(
+                "DROP TABLE IF EXISTS daily_summaries;
+                 DROP INDEX IF EXISTS idx_apps_proc;",
+            )?;
+            conn.pragma_update(None, "user_version", 1)?;
+            tracing::info!("数据库迁移 v1 完成：清理 daily_summaries 死表与冗余 idx_apps_proc");
+        }
         Ok(())
     }
 
@@ -260,22 +346,29 @@ impl AppDb {
         device: &Option<String>,
     ) -> rusqlite::Result<(i64, i64, Option<KeyCountOut>)> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (date_clause, date_param): (&str, &dyn ToSql) = if days == 0 {
-            ("k.date = ?1", &date as &dyn ToSql)
+        // 范围模式用**本地**日历窗口 [today-(N-1), today]（与总览/排行同口径）。
+        let today = local_today();
+        let start = local_range_start(days);
+        let mut p: Vec<&dyn ToSql> = Vec::new();
+        let date_clause = if days == 0 {
+            p.push(&date as &dyn ToSql);
+            "k.date = ?1"
         } else {
-            (
-                "k.date >= date('now', '-' || (?1 - 1) || ' days')",
-                &days as &dyn ToSql,
-            )
+            p.push(&start as &dyn ToSql);
+            p.push(&today as &dyn ToSql);
+            "k.date >= ?1 AND k.date <= ?2"
         };
-        let (dev_clause, dev_param): (&str, Option<&dyn ToSql>) = match device {
-            Some(d) if !d.is_empty() => (" AND k.device = ?2", Some(d as &dyn ToSql)),
-            _ => ("", None),
+        let dev_clause = match device {
+            Some(d) if !d.is_empty() => {
+                p.push(d as &dyn ToSql);
+                if days == 0 {
+                    " AND k.device = ?2"
+                } else {
+                    " AND k.device = ?3"
+                }
+            }
+            _ => "",
         };
-        let mut p: Vec<&dyn ToSql> = vec![date_param];
-        if let Some(dp) = dev_param {
-            p.push(dp);
-        }
         let countable_keys = "k.key_id != 57 AND k.key_id NOT BETWEEN 224 AND 231";
 
         let (total_count, active_days): (i64, i64) = conn.query_row(
@@ -370,18 +463,25 @@ impl AppDb {
         Ok((daily, keys, total_count))
     }
 
-    /// 近 N 天每日总览（按 device 过滤；空 device = 全部设备合并）
+    /// 近 N 天的每日总览（按 device 过滤；空 device = 全部设备合并）。
+    ///
+    /// 窗口 = **本地日历天** `[today-(N-1), today]`（与总览/排行/分类同口径）。
+    /// ⚠️ 旧实现是 `ORDER BY s.date DESC LIMIT N` —— 取的是「最近 N 个**有记录**的日」，
+    /// 会把窗口外的更早日期也画进「近 7 天」，且今天没记录时显示昨天（不诚实）。
+    /// 现改为真实日历窗口：今天没记录就返回空，柱状图显示空（诚实）。
     pub fn get_daily_summaries(
         &self,
         days: u32,
         device: &Option<String>,
     ) -> rusqlite::Result<Vec<DailySummaryOut>> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut p: Vec<&dyn ToSql> = vec![&days];
+        let start = local_range_start(days);
+        let today = local_today();
+        let mut p: Vec<&dyn ToSql> = vec![&start, &today];
         let dev = if let Some(d) = device {
             if !d.is_empty() {
                 p.push(d);
-                " AND s.device = ?2"
+                " AND s.device = ?3"
             } else {
                 ""
             }
@@ -390,8 +490,9 @@ impl AppDb {
         };
         let mut stmt = conn.prepare(&format!(
             "SELECT s.date, SUM(s.duration_seconds), COUNT(DISTINCT s.app_id)
-             FROM sessions s WHERE 1=1{dev}
-             GROUP BY s.date ORDER BY s.date DESC LIMIT ?1"
+             FROM sessions s
+             WHERE s.date >= ?1 AND s.date <= ?2{dev}
+             GROUP BY s.date ORDER BY s.date DESC"
         ))?;
         let rows = stmt.query_map(p.as_slice(), |r| {
             Ok(DailySummaryOut {
@@ -410,11 +511,17 @@ impl AppDb {
         device: &Option<String>,
     ) -> rusqlite::Result<Vec<DayCategoryOut>> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut p: Vec<&dyn ToSql> = vec![&days];
+        // days == 0 = 「今天」；days > 0 = 近 N 天。两者都是**本地**日历窗口，
+        // 与 `get_daily_summaries` 的窗口逐字对齐 —— 柱状图的日期轴（来自
+        // daily_summaries）与颜色分段（来自这里）必须是同一组日期，否则柱子会
+        // 因为拿不到分类数据而变成 0 高度。
+        let start = local_range_start(days);
+        let today = local_today();
+        let mut p: Vec<&dyn ToSql> = vec![&start, &today];
         let dev = if let Some(d) = device {
             if !d.is_empty() {
                 p.push(d);
-                " AND s.device = ?2"
+                " AND s.device = ?3"
             } else {
                 ""
             }
@@ -424,7 +531,7 @@ impl AppDb {
         let mut stmt = conn.prepare(&format!(
             "SELECT s.date, a.category_id, SUM(s.duration_seconds)
              FROM sessions s JOIN apps a ON s.app_id = a.id
-             WHERE s.date >= date('now', '-' || ?1 || ' days'){dev}
+             WHERE s.date >= ?1 AND s.date <= ?2{dev}
              GROUP BY s.date, a.category_id
              ORDER BY s.date DESC"
         ))?;
@@ -456,8 +563,13 @@ impl AppDb {
         } else {
             ""
         };
+        // ⚠️ 小时必须用 **substr 切墙钟小时**，不能用 `strftime('%H', start_at)`：
+        //    start_at 存的是带本地偏移的 RFC3339（如 `2026-12-04T23:30:00+08:00`），
+        //    而 SQLite 的日期函数会把带偏移的时间**先归一到 UTC** 再格式化
+        //    （实测 strftime('%H', '...T23:30:00+08:00') = 15）。
+        //    substr(start_at, 12, 2) 直接取写入侧墙钟小时，与 `date` 列同口径、时区免疫。
         let mut stmt = conn.prepare(&format!(
-            "SELECT CAST(strftime('%H', s.start_at) AS INTEGER) AS hr, a.category_id, SUM(s.duration_seconds)
+            "SELECT CAST(substr(s.start_at, 12, 2) AS INTEGER) AS hr, a.category_id, SUM(s.duration_seconds)
              FROM sessions s JOIN apps a ON s.app_id = a.id
              WHERE s.date = ?1{dev}
              GROUP BY hr, a.category_id
@@ -476,7 +588,7 @@ impl AppDb {
     /// App 使用时长排行
     ///
     /// - `days == 0`：单日排行（按 `date` 精确匹配，用于「今日 / 点选某天详情」）
-    /// - `days > 0`：范围聚合排行（`date >= date('now','-N days')`，用于「近7/14/30天」）
+    /// - `days > 0`：范围聚合排行（本地日历窗口 `[today-(N-1), today]`，用于「近7/14/30天」）
     ///   两种模式均按 device 过滤（空 device = 全部设备合并）。
     pub fn get_app_ranking(
         &self,
@@ -485,23 +597,29 @@ impl AppDb {
         device: &Option<String>,
     ) -> rusqlite::Result<Vec<AppRankingOut>> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        // 日期过滤分支：单日用精确匹配，范围用日期窗口
-        let (date_clause, date_param): (&str, &dyn ToSql) = if days == 0 {
-            ("s.date = ?1", &date as &dyn ToSql)
+        // 日期过滤分支：单日用精确匹配（前端传的本地日期），范围用本地日历窗口
+        let today = local_today();
+        let start = local_range_start(days);
+        let mut p: Vec<&dyn ToSql> = Vec::new();
+        let date_clause = if days == 0 {
+            p.push(&date as &dyn ToSql);
+            "s.date = ?1"
         } else {
-            (
-                "s.date >= date('now', '-' || ?1 || ' days')",
-                &days as &dyn ToSql,
-            )
+            p.push(&start as &dyn ToSql);
+            p.push(&today as &dyn ToSql);
+            "s.date >= ?1 AND s.date <= ?2"
         };
-        let (dev_clause, dev_param): (&str, Option<&dyn ToSql>) = match device {
-            Some(d) if !d.is_empty() => (" AND s.device = ?2", Some(d as &dyn ToSql)),
-            _ => ("", None),
+        let dev_clause = match device {
+            Some(d) if !d.is_empty() => {
+                p.push(d as &dyn ToSql);
+                if days == 0 {
+                    " AND s.device = ?2"
+                } else {
+                    " AND s.device = ?3"
+                }
+            }
+            _ => "",
         };
-        let mut p: Vec<&dyn ToSql> = vec![date_param];
-        if let Some(dp) = dev_param {
-            p.push(dp);
-        }
         let mut stmt = conn.prepare(&format!(
             "SELECT a.id, a.name, a.category_id, SUM(s.duration_seconds), COUNT(*), a.icon_blob
              FROM sessions s JOIN apps a ON s.app_id = a.id
@@ -526,7 +644,7 @@ impl AppDb {
     /// 总览卡片数据
     ///
     /// - `days == 0`：单日总览（按 `date` 精确匹配，用于「今日 / 点选某天详情」）
-    /// - `days > 0`：范围聚合总览（`date >= date('now','-N days')`，用于「近7/14/30天」）
+    /// - `days > 0`：范围聚合总览（本地日历窗口 `[today-(N-1), today]`，用于「近7/14/30天」）
     ///   两种模式均按 device 过滤（空 device = 全部设备合并）。
     ///   范围模式额外计算 `avg_daily_seconds`（按有数据的实际天数均摊）。
     pub fn get_overview(
@@ -536,23 +654,29 @@ impl AppDb {
         device: &Option<String>,
     ) -> rusqlite::Result<OverviewOut> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        // 日期过滤分支：单日用精确匹配，范围用日期窗口
-        let (date_clause, date_param): (&str, &dyn ToSql) = if days == 0 {
-            ("s.date = ?1", &date as &dyn ToSql)
+        // 日期过滤分支：单日用精确匹配（前端传的本地日期），范围用本地日历窗口
+        let today = local_today();
+        let start = local_range_start(days);
+        let mut p: Vec<&dyn ToSql> = Vec::new();
+        let date_clause = if days == 0 {
+            p.push(&date as &dyn ToSql);
+            "s.date = ?1"
         } else {
-            (
-                "s.date >= date('now', '-' || ?1 || ' days')",
-                &days as &dyn ToSql,
-            )
+            p.push(&start as &dyn ToSql);
+            p.push(&today as &dyn ToSql);
+            "s.date >= ?1 AND s.date <= ?2"
         };
-        let (dev_clause, dev_param): (&str, Option<&dyn ToSql>) = match device {
-            Some(d) if !d.is_empty() => (" AND s.device = ?2", Some(d as &dyn ToSql)),
-            _ => ("", None),
+        let dev_clause = match device {
+            Some(d) if !d.is_empty() => {
+                p.push(d as &dyn ToSql);
+                if days == 0 {
+                    " AND s.device = ?2"
+                } else {
+                    " AND s.device = ?3"
+                }
+            }
+            _ => "",
         };
-        let mut p: Vec<&dyn ToSql> = vec![date_param];
-        if let Some(dp) = dev_param {
-            p.push(dp);
-        }
 
         let (total, count): (i64, i64) = conn
             .query_row(
@@ -1000,7 +1124,7 @@ impl AppDb {
             .query_row(
                 &format!(
                     "SELECT COALESCE(SUM(s.duration_seconds),0) FROM sessions s
-                     WHERE s.start_at >= ?1 AND s.start_at < ?2{dev}"
+                     WHERE datetime(s.start_at) >= datetime(?1) AND datetime(s.start_at) < datetime(?2){dev}"
                 ),
                 p.as_slice(),
                 |r| r.get(0),
@@ -1011,7 +1135,7 @@ impl AppDb {
             .query_row(
                 &format!(
                     "SELECT COUNT(DISTINCT s.app_id) FROM sessions s
-                     WHERE s.start_at >= ?1 AND s.start_at < ?2{dev}"
+                     WHERE datetime(s.start_at) >= datetime(?1) AND datetime(s.start_at) < datetime(?2){dev}"
                 ),
                 p.as_slice(),
                 |r| r.get(0),
@@ -1021,7 +1145,7 @@ impl AppDb {
         let mut stmt = conn.prepare(&format!(
             "SELECT a.category_id, SUM(s.duration_seconds)
              FROM sessions s JOIN apps a ON s.app_id=a.id
-             WHERE s.start_at >= ?1 AND s.start_at < ?2{dev}
+             WHERE datetime(s.start_at) >= datetime(?1) AND datetime(s.start_at) < datetime(?2){dev}
              GROUP BY a.category_id ORDER BY SUM(s.duration_seconds) DESC"
         ))?;
         let by_category = stmt
@@ -1036,7 +1160,7 @@ impl AppDb {
         let mut stmt2 = conn.prepare(&format!(
             "SELECT a.name, a.category_id, SUM(s.duration_seconds)
              FROM sessions s JOIN apps a ON s.app_id=a.id
-             WHERE s.start_at >= ?1 AND s.start_at < ?2{dev}
+             WHERE datetime(s.start_at) >= datetime(?1) AND datetime(s.start_at) < datetime(?2){dev}
              GROUP BY a.id ORDER BY SUM(s.duration_seconds) DESC LIMIT 10"
         ))?;
         let top_apps = stmt2
@@ -1083,7 +1207,7 @@ impl AppDb {
         let mut stmt = conn.prepare(&format!(
             "SELECT s.date, SUM(s.duration_seconds)
              FROM sessions s
-             WHERE s.start_at >= ?1 AND s.start_at < ?2{dev}
+             WHERE datetime(s.start_at) >= datetime(?1) AND datetime(s.start_at) < datetime(?2){dev}
              GROUP BY s.date ORDER BY s.date ASC"
         ))?;
         let rows = stmt.query_map(p.as_slice(), |r| {
@@ -1290,16 +1414,20 @@ impl AppDb {
                 })?;
         }
 
-        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // v1.2.16：整个导入包进一个事务 —— 此前逐条 autocommit，中途失败
+        // （磁盘满 / 锁超时）会留下「半截导入」。幂等设计允许重导，但要么全成要么全不动
+        // 才是备份导入应有的原子性（与 prune_old / delete_all_sessions_for_device 一致）。
+        let tx = conn.transaction()?;
         // 写入设备名映射
         for (id, name) in &bundle.devices {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1,?2) ON CONFLICT(key) DO NOTHING",
                 params![format!("device_name:{}", id), name],
             )?;
         }
         if let Some(json) = &bundle.pet_state {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO settings (key, value) VALUES ('pet_state', ?1)
                  ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 params![json],
@@ -1307,7 +1435,7 @@ impl AppDb {
         }
         // 先 upsert 应用（按 process_name+platform 去重，与设备无关）
         for a in &bundle.apps {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO apps (name, process_name, exe_path, category_id, platform)
                  VALUES (?1,?2,?3,?4,?5)
                  ON CONFLICT(process_name, platform) DO UPDATE SET
@@ -1318,7 +1446,7 @@ impl AppDb {
         // 再插入时段，跳过已存在的
         let mut imported = 0;
         for s in &bundle.sessions {
-            let app_id: Option<i64> = conn
+            let app_id: Option<i64> = tx
                 .query_row(
                     "SELECT id FROM apps WHERE process_name=?1 AND platform=?2",
                     params![s.app_process, s.app_platform],
@@ -1329,7 +1457,7 @@ impl AppDb {
                 Some(id) => id,
                 None => continue, // 找不到对应应用则跳过该时段
             };
-            let exists: i64 = conn
+            let exists: i64 = tx
                 .query_row(
                     "SELECT COUNT(*) FROM sessions WHERE start_at=?1 AND app_id=?2 AND device=?3",
                     params![s.start_at, app_id, s.device],
@@ -1339,7 +1467,7 @@ impl AppDb {
             if exists > 0 {
                 continue; // 已存在则跳过，保证可重复导入
             }
-            conn.execute(
+            tx.execute(
                 "INSERT INTO sessions (app_id, start_at, end_at, duration_seconds, date, window_title, device)
                  VALUES (?1,?2,?3,?4,?5,?6,?7)",
                 params![
@@ -1359,7 +1487,7 @@ impl AppDb {
         // 同一设备/日期/键位是快照口径：较新的 updated_at 获胜；重复导入不翻倍，
         // 删除后新增的行也不会被旧备份覆盖。
         for usage in &bundle.key_usage {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO key_usage_daily (device, date, key_id, count, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(device, date, key_id) DO UPDATE SET
@@ -1377,6 +1505,7 @@ impl AppDb {
                 ],
             )?;
         }
+        tx.commit()?;
         Ok(imported)
     }
 
@@ -1417,10 +1546,8 @@ impl AppDb {
                 )?;
             }
         }
-        tx.execute(
-            "DELETE FROM daily_summaries WHERE date < ?1",
-            params![cutoff],
-        )?;
+        // v1.2.16：原此处还有 `DELETE FROM daily_summaries ...` —— 该死表已随
+        // 迁移 v1 DROP，语句一并移除。
         tx.commit()?;
         Ok(n)
     }
@@ -1699,7 +1826,7 @@ impl AppDb {
 
 #[cfg(test)]
 mod tests {
-    use super::AppDb;
+    use super::{AppDb, NewSession};
     use rusqlite::Connection;
     use std::collections::HashSet;
     use std::sync::{mpsc, Arc, Mutex};
@@ -1977,6 +2104,224 @@ mod tests {
         assert_eq!(daily_total, 10);
         assert_eq!(daily_average, 0);
         assert_eq!(daily_top.map(|key| (key.key_id, key.count)), Some((65, 8)));
+    }
+
+    /// 范围窗口 = **本地日历天** `[today-(N-1), today]`，恰好 N 天。
+    ///
+    /// 锁两件事（v1.2.16 修复）：
+    /// ① 旧 SQL 用 `date('now','-N days')`（UTC + 多算一天）→ 窗口实际 N+1 天；
+    /// ② 旧实现用 `ORDER BY date DESC LIMIT N`（最近 N 个**有记录**的日）→
+    ///    今天没记录时会显示昨天。
+    /// 这里用「窗口内边界那天有记录、窗口外边界那天也有记录」的数据来区分：
+    /// 天数必须正好 N，且边界外的更早日期不得被算进来。
+    #[test]
+    fn range_window_is_exactly_n_local_calendar_days() {
+        let db = keyboard_test_db();
+        let now = chrono::Local::now();
+        let today = now.format("%Y-%m-%d").to_string();
+        // 30 天窗口：today-29 在窗口内，today-30 在窗口外
+        let inside = (now - chrono::Duration::days(29))
+            .format("%Y-%m-%d")
+            .to_string();
+        let outside = (now - chrono::Duration::days(30))
+            .format("%Y-%m-%d")
+            .to_string();
+        db.increment_key_usage(
+            "dev-a",
+            &[
+                (inside.clone(), 65, 3),
+                (outside.clone(), 65, 7),
+                (today.clone(), 65, 5),
+            ],
+        )
+        .expect("写入窗口内外数据");
+
+        // 键盘摘要：窗口内 3 + 5 = 8，窗口外的 7 不得计入
+        let (total, _, _) = db
+            .keyboard_summary(30, "ignored-in-range-mode", &None)
+            .expect("读取 30 天窗口摘要");
+        assert_eq!(total, 8, "30 天窗口不得把第 31 天算进来");
+
+        // 单日模式仍按传入的精确日期
+        let (single, _, _) = db
+            .keyboard_summary(0, &inside, &None)
+            .expect("读取单日摘要");
+        assert_eq!(single, 3);
+    }
+
+    /// 「今天」没有记录时，每日汇总必须**为空**（诚实），而不是退回显示昨天。
+    ///
+    /// 旧实现 `ORDER BY s.date DESC LIMIT 1` 会返回最近一个有记录的日 ——
+    /// 于是「今天」模式下柱状图画的是昨天，与同页其它卡片口径不一致。
+    #[test]
+    fn daily_summaries_today_is_empty_when_no_record() {
+        let db = keyboard_test_db();
+        let rows = db.get_daily_summaries(1, &None).expect("读取今日汇总");
+        assert!(rows.is_empty(), "今天没有记录时应返回空数组");
+    }
+
+    /// 每日汇总的窗口与每日分类的窗口必须一致（同一组日期）。
+    ///
+    /// 柱状图的**柱高**只来自每日分类（by-category），日期轴才来自每日汇总；
+    /// 两者窗口一旦不同，柱子会因为拿不到分类数据而变成 0 高度。
+    #[test]
+    fn daily_summaries_and_categories_share_the_same_window() {
+        let db = keyboard_test_db();
+        let now = chrono::Local::now();
+        let today = now.format("%Y-%m-%d").to_string();
+        let outside = (now - chrono::Duration::days(30))
+            .format("%Y-%m-%d")
+            .to_string();
+        let app = db
+            .upsert_app("Demo", "demo.exe", None, "other", "windows")
+            .expect("写入测试应用");
+        for (date, seconds) in [(today.clone(), 600), (outside.clone(), 900)] {
+            db.insert_session(NewSession {
+                app_id: app,
+                category_id: "other",
+                start_rfc3339: "2026-12-04T10:00:00+08:00",
+                end_rfc3339: "2026-12-04T10:10:00+08:00",
+                duration: seconds,
+                date: &date,
+                window_title: None,
+                device: "dev-a",
+            })
+            .expect("写入测试会话");
+        }
+
+        let summaries = db.get_daily_summaries(30, &None).expect("读取每日汇总");
+        let categories = db.get_daily_categories(30, &None).expect("读取每日分类");
+        let summary_dates: Vec<&str> = summaries.iter().map(|s| s.date.as_str()).collect();
+        let category_dates: Vec<&str> = categories.iter().map(|c| c.date.as_str()).collect();
+        assert_eq!(
+            summary_dates, category_dates,
+            "两条链路的日期集合必须一致，否则柱子高度会缺失"
+        );
+        assert!(
+            !summary_dates.contains(&outside.as_str()),
+            "30 天窗口不得包含第 31 天"
+        );
+        assert!(summary_dates.contains(&today.as_str()));
+    }
+
+    /// 小时桶必须取 **RFC3339 里的墙钟小时**，而不是 SQLite 归一到 UTC 后的小时。
+    ///
+    /// 旧 SQL `strftime('%H', start_at)` 会把带 `+08:00` 偏移的时间先转 UTC
+    /// （实测 23:30+08:00 → 15），整张 24 小时分布图偏移一个时区差。
+    #[test]
+    fn hourly_buckets_use_wall_clock_hour_not_utc() {
+        let db = keyboard_test_db();
+        let today = super::local_today();
+        let app = db
+            .upsert_app("Demo", "demo.exe", None, "other", "windows")
+            .expect("写入测试应用");
+        db.insert_session(NewSession {
+            app_id: app,
+            category_id: "other",
+            start_rfc3339: &format!("{today}T23:30:00+08:00"),
+            end_rfc3339: &format!("{today}T23:40:00+08:00"),
+            duration: 600,
+            date: &today,
+            window_title: None,
+            device: "dev-a",
+        })
+        .expect("写入测试会话");
+        let buckets = db.get_hourly_buckets(&today, &None).expect("读取小时桶");
+        let hrs: Vec<u32> = buckets.iter().map(|b| b.hour).collect();
+        assert!(
+            hrs.contains(&23),
+            "墙钟 23:30 必须落在 23 点桶，实际桶集合：{hrs:?}"
+        );
+        assert!(
+            !hrs.contains(&15),
+            "不得出现 UTC 归一化后的 15 点桶（strftime 旧行为）"
+        );
+    }
+
+    /// 区间边界比较必须按**瞬间**（datetime() 归一），不能按字符串字典序。
+    ///
+    /// 旧比较下 `'01:00:00+09:00' >= '00:30:00+08:00'` 为真，而实际上前者比
+    /// 后者**早 30 分钟** —— 跨偏移（DST 周界 / 跨时区设备合并）会错分边界会话。
+    #[test]
+    fn period_bounds_compare_instants_not_strings() {
+        let db = keyboard_test_db();
+        let app = db
+            .upsert_app("Demo", "demo.exe", None, "other", "windows")
+            .expect("写入测试应用");
+        // 01:00+09:00 == 00:00+08:00，比窗口起点 00:30+08:00 早 30 分钟
+        db.insert_session(NewSession {
+            app_id: app,
+            category_id: "other",
+            start_rfc3339: "2026-12-04T01:00:00+09:00",
+            end_rfc3339: "2026-12-04T01:10:00+09:00",
+            duration: 600,
+            date: "2026-12-04",
+            window_title: None,
+            device: "dev-a",
+        })
+        .expect("写入跨偏移会话");
+
+        let excluded = db
+            .period_summary(
+                "2026-12-04T00:30:00+08:00",
+                "2026-12-05T00:30:00+08:00",
+                &None,
+                "测试窗口",
+            )
+            .expect("读取区间汇总");
+        assert_eq!(
+            excluded.total_seconds, 0,
+            "会话起点早于窗口起点 30 分钟，不得计入（字符串比较会误计）"
+        );
+
+        let included = db
+            .period_summary(
+                "2026-12-04T00:00:00+08:00",
+                "2026-12-05T00:00:00+08:00",
+                &None,
+                "测试窗口",
+            )
+            .expect("读取区间汇总");
+        assert_eq!(included.total_seconds, 600, "闭区间起点恰好命中时必须计入");
+    }
+
+    /// 迁移 v1（v1.2.16）：存量库中的死表 `daily_summaries` 与冗余索引 `idx_apps_proc`
+    /// 必须被 DROP 并盖 `user_version=1`；重开库（再次 migrate）必须幂等不报错。
+    #[test]
+    fn migration_v1_drops_legacy_objects_and_is_idempotent() {
+        let conn = Connection::open_in_memory().expect("创建内存数据库");
+        AppDb::migrate(&conn).expect("基线迁移");
+        // 模拟 v1 之前的存量库：手工重建两项旧对象并把版本退回 0
+        conn.execute_batch(
+            "CREATE TABLE daily_summaries (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               date TEXT NOT NULL,
+               app_id INTEGER NOT NULL,
+               total_seconds INTEGER NOT NULL DEFAULT 0,
+               session_count INTEGER DEFAULT 0,
+               UNIQUE(date, app_id)
+             );
+             CREATE INDEX idx_apps_proc ON apps(process_name, platform);
+             PRAGMA user_version = 0;",
+        )
+        .expect("重建旧库对象");
+        AppDb::migrate(&conn).expect("重放迁移");
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE (type='table' AND name='daily_summaries')
+                    OR (type='index' AND name='idx_apps_proc')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 0, "迁移 v1 必须同时清掉死表与冗余索引");
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1, "迁移完成后必须盖版本号");
+        // 幂等：再次重放不得因对象已不存在而报错
+        AppDb::migrate(&conn).expect("迁移必须幂等");
     }
 
     #[test]

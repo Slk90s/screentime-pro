@@ -1,6 +1,15 @@
 <!--
   设计思路：组合统计、趋势、规则和设置视图，集中管理日期范围、设备筛选及各统计组件的数据加载。
-  修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+  修改历史：
+    - 2026-12-04 @v1.2.16: 修复 - 两处口径错配：
+      ① 键盘摘要的后台刷新（`keyboard-stats-changed` 事件 + 1s 轮询定时器）此前用
+         `range`（图表窗口）取数，而卡片标题由 `detailDays`（详情口径）决定 ——
+         「近30天 + 点柱状图某天」时 detailDays=0 / range=30，定时器把**近30天累计值**
+         刷进卡片，标题却显示「今日按键」。两处统一改用 `detailDays`。
+      ② 柱状图的 `daily`（日期轴）与 `dailyCategories`（柱子的分类分段）此前用不同窗口
+         （days=1 / days=0），而后端两者的窗口口径本就不同 → 柱子可能拿不到分类数据
+         而变成 0 高度。现在统一用同一个窗口（`range=0` → [今天,今天]）。
+    - 2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
 -->
 <template>
   <!--
@@ -84,7 +93,7 @@
       />
 
       <div class="row">
-        <DailyBarChart :summaries="daily" :by-category="dayCats" :categories="categories" @select="onPickDay" />
+        <DailyBarChart :summaries="daily" :by-category="dayCats" :categories="categories" :days="range" @select="onPickDay" />
         <HourlyStackedChart :buckets="hourly" :categories="categories" />
       </div>
 
@@ -180,22 +189,24 @@ let rangeRequestGeneration = 0;
 let detailsRequestGeneration = 0;
 
 // 加载时间范围内的汇总（按天柱状图 + 分类字典），与所选日期无关
-// range=0 表示「今天」：daily 用 days=1 取今日一行（SQLite LIMIT），dayCats 用 days=0 自然只取今天
+// range=0 表示「今天」：窗口 = [今天, 今天]（今天没记录就显示空，不退回昨天）
+//
+// ⚠️ daily（日期轴）与 dailyCategories（柱子的分类分段）**必须用同一个窗口**：
+//    柱高完全来自分类分段，两者口径不一致时柱子会变成 0 高度（柱子消失）。
 async function loadRange() {
   const generation = ++rangeRequestGeneration;
   const input = Object.freeze({ days: range.value, dev: device.value });
-  const dailyDays = input.days === 0 ? 1 : input.days;
-  const catDays = input.days === 0 ? 0 : input.days;
+  const windowDays = input.days === 0 ? 1 : input.days;
 
   const nextCategories = await tracker.categories();
   if (generation !== rangeRequestGeneration) return;
   categories.value = nextCategories;
 
-  const nextDaily = await tracker.daily(dailyDays, input.dev);
+  const nextDaily = await tracker.daily(windowDays, input.dev);
   if (generation !== rangeRequestGeneration) return;
   daily.value = nextDaily;
 
-  const nextDayCats = await tracker.dailyCategories(catDays, input.dev);
+  const nextDayCats = await tracker.dailyCategories(windowDays, input.dev);
   if (generation !== rangeRequestGeneration) return;
   dayCats.value = nextDayCats;
 }
@@ -246,7 +257,11 @@ function openKeyboardHeatmap(): void {
   tab.value = "trends";
 }
 function onKeyboardStatsChanged(): void {
-  void loadKeyboardSummary({ days: range.value, date: selectedDate.value, dev: device.value });
+  // ⚠️ 必须用 detailDays（详情口径）而不是 range（图表窗口）：两者在「范围图表 +
+  // 单日详情并存」时会分叉 —— 例如 range=30 而用户点了柱状图某天，detailDays=0。
+  // 此时若按 range 查，拿到的是近 30 天累计值，卡片却按 detailDays=0 显示「今日按键」，
+  // 于是出现「今日按键 = 累计值」的口径错配。
+  void loadKeyboardSummary({ days: detailDays.value, date: selectedDate.value, dev: device.value });
 }
 // 点击柱状图某天 -> 切换查看日期并强制以单日模式刷新当天详情
 function onPickDay(d: string) {
@@ -396,7 +411,13 @@ onMounted(() => {
       !keyboardLoading.value &&
       document.visibilityState === "visible"
     ) {
-      void loadKeyboardSummary({ days: range.value, date: selectedDate.value, dev: device.value });
+      // 与 onKeyboardStatsChanged 同理：按详情口径（detailDays）取数，
+      // 否则「单日详情 + 范围窗口」并存时会把范围累计值显示成「今日按键」。
+      void loadKeyboardSummary({
+        days: detailDays.value,
+        date: selectedDate.value,
+        dev: device.value,
+      });
     }
   }, 1000);
 });

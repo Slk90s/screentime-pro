@@ -156,6 +156,7 @@ export default {
   },
   dailyBar: {
     title: "Daily usage over last {n} days",
+    todayTitle: "Today's usage",
     avg: "Daily avg: {dur}",
     total: "Total: ",
     hourUnit: "hours",

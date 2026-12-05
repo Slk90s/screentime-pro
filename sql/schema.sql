@@ -1,5 +1,13 @@
 -- ScreenTime Pro 数据库 schema (SQLite)
 -- 由 rusqlite bundled 在首次启动时自动创建
+--
+-- ⚠️ 本文件只承载「幂等基线」（CREATE IF NOT EXISTS / INSERT OR IGNORE），
+--    只加不删。**破坏性变更（DROP / 改列 / 数据回填）一律走 `db/mod.rs::migrate()`
+--    的 PRAGMA user_version 版本化迁移**（v1.2.16 起），每个迁移恰好执行一次。
+--    历史债清理记录：
+--      v1 (2026-12-05)：DROP TABLE daily_summaries（v1.2.5 起停写的死表）；
+--                        DROP INDEX idx_apps_proc（与 UNIQUE(process_name,platform)
+--                        隐式索引完全重复）。本文件已同步移除二者定义。
 
 CREATE TABLE IF NOT EXISTS apps (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -12,7 +20,6 @@ CREATE TABLE IF NOT EXISTS apps (
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   UNIQUE(process_name, platform)
 );
-CREATE INDEX IF NOT EXISTS idx_apps_proc ON apps(process_name, platform);
 
 CREATE TABLE IF NOT EXISTS sessions (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -38,16 +45,6 @@ CREATE TABLE IF NOT EXISTS key_usage_daily (
   PRIMARY KEY(device, date, key_id)
 );
 CREATE INDEX IF NOT EXISTS idx_key_usage_daily_date ON key_usage_daily(date);
-
-CREATE TABLE IF NOT EXISTS daily_summaries (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  date          TEXT NOT NULL,
-  app_id        INTEGER NOT NULL REFERENCES apps(id),
-  total_seconds INTEGER NOT NULL DEFAULT 0,
-  session_count INTEGER DEFAULT 0,
-  UNIQUE(date, app_id)
-);
-CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_summaries(date);
 
 CREATE TABLE IF NOT EXISTS categories (
   id    TEXT PRIMARY KEY,

@@ -18,6 +18,9 @@
 //! 修改历史：
 //!   - 2026-07-08 @v0.2.0: 新增 - 引入按优先级匹配的可配置应用分类规则。
 //!   - 2026-07-25 @v0.6.2-beta.17: 修复 - 统一匹配值大小写，避免 equals 规则无法命中。
+//!   - 2026-12-05 @v1.2.16: 修复 - regex 分支改为大小写不敏感（全项目模块审核 F5）：
+//!     value 在入口处已被强制小写，旧「按用户原大小写」的敏感语义在这条链路上
+//!     根本不可能成立，含大写的模式（`[A-Z]`、`Work`）只会静默永不命中。
 
 use crate::tracker::platform::RawApp;
 
@@ -89,9 +92,15 @@ fn rule_matches(rule: &Rule, value: &str) -> bool {
         "prefix" => value.starts_with(&pattern),
         "suffix" => value.ends_with(&pattern),
         "regex" => {
-            // 正则按用户原大小写走（大小写敏感是 regex 用户语义）；语法错误
-            // 视为未命中，避免崩溃。
-            regex::Regex::new(&rule.pattern)
+            // v1.2.16（F5）：改为**大小写不敏感**。旧注释称「按用户原大小写、
+            // 大小写敏感是 regex 用户语义」，但传入的 value 在本模块入口已被强制
+            // 小写化 —— 含大写的模式（如 `[A-Z]`、`Work`）会**永不命中**，
+            // 「敏感」语义在这条链路上根本不可能成立，只会造成规则静默失效。
+            // 不敏感化后与 equals/contains/prefix/suffix 的忽略大小写口径一致。
+            // 语法错误视为未命中，避免崩溃。
+            regex::RegexBuilder::new(&rule.pattern)
+                .case_insensitive(true)
+                .build()
                 .map(|re| re.is_match(value))
                 .unwrap_or(false)
         }
@@ -150,9 +159,13 @@ mod tests {
     }
 
     #[test]
-    fn regex_uses_raw_pattern() {
-        // 正则模式按用户原大小写（大小写敏感是 regex 用户语义），syntax 错误视为未命中
+    fn regex_is_case_insensitive_and_survives_bad_pattern() {
+        // v1.2.16（F5）：value 在入口处已被小写化，regex 必须同样忽略大小写，
+        // 否则含大写的模式（`^WORK.*$`）会静默永不命中。
         assert!(rule_matches(&r("^work.*$", "regex"), "workbuddy"));
+        assert!(rule_matches(&r("^WORK.*$", "regex"), "workbuddy"));
+        assert!(rule_matches(&r("^Work.*$", "regex"), "workbuddy"));
+        // 语法错误视为未命中，不 panic
         assert!(!rule_matches(&r("[invalid(", "regex"), "workbuddy"));
     }
 

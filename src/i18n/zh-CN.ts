@@ -158,6 +158,7 @@ export default {
   },
   dailyBar: {
     title: "近 {n} 天每日使用时长",
+    todayTitle: "今日使用时长",
     avg: "日均 {dur}",
     total: "合计：",
     hourUnit: "小时",
