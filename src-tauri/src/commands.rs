@@ -1094,14 +1094,18 @@ pub struct BackupConfig {
 }
 
 fn perform_backup(app: &tauri::AppHandle, path_override: Option<&str>) -> Result<String, String> {
+    let backup_start = std::time::Instant::now();
     let state = app.state::<Arc<AppState>>();
     state
         .keyboard_input
         .flush()
         .map_err(|error| format!("备份前落盘键盘计数失败: {error}"))?;
+    // v1.3.0（2026-12-28 无响应修复②）：备份导出改走独立只读连接（WAL 读写并行），
+    // 不再长期持有主连接 Mutex——此前全库导出持锁数十秒，托盘回调等一切拿锁方饿等，
+    // 主线程（托盘回调在此执行）被挂起 → 三窗口同时无响应。
     let bundle = state
         .db
-        .export_all_filtered(None)
+        .export_all_filtered_readonly(None)
         .map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
     let dir = match path_override {
@@ -1122,7 +1126,7 @@ fn perform_backup(app: &tauri::AppHandle, path_override: Option<&str>) -> Result
     let today = today_str();
     let file = format!("screentime_backup_{}.json", today);
     let path = dir.join(&file);
-    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &json).map_err(|e| e.to_string())?;
     let _ = state.db.set_setting("backup_last_date", &today);
     recycle_previous_backup(&dir, &today);
     if let Some(kd) = state.db.get_setting("backup_keep_days") {
@@ -1130,6 +1134,14 @@ fn perform_backup(app: &tauri::AppHandle, path_override: Option<&str>) -> Result
             prune_backup_files(&dir, kd);
         }
     }
+    // v1.3.0（无响应修复⑤）：备份耗时与体量埋点——只读连接化后此日志应稳定在百 ms 级；
+    // 若仍出现秒级耗时，说明是序列化/磁盘 IO 而非锁等待，需另行优化。
+    tracing::info!(
+        duration_ms = backup_start.elapsed().as_millis() as u64,
+        sessions = bundle.sessions.len(),
+        bytes = json.len(),
+        action = "backup_performed"
+    );
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -1702,6 +1714,9 @@ struct ReminderUsageCache {
 
 /// 查询本地日期 + 当前设备的已落库用量汇总；失败返回 None（调用方保留旧缓存）。
 fn refresh_reminder_usage(state: &AppState, date: &str) -> Option<ReminderUsageCache> {
+    // v1.3.0（无响应修复⑤）：聚合耗时埋点——idx_sessions_date_device 索引（修复③）
+    // 落地后应稳定在毫秒级；若日志出现秒级，说明索引未生效或行数异常膨胀。
+    let refresh_start = std::time::Instant::now();
     let total_seconds = match state.db.reminder_day_total(date, &state.device_id) {
         Ok(v) => v,
         Err(err) => {
@@ -1720,6 +1735,12 @@ fn refresh_reminder_usage(state: &AppState, date: &str) -> Option<ReminderUsageC
         date: date.to_string(),
         total_seconds,
         per_app,
+    })
+    .inspect(|_| {
+        tracing::info!(
+            duration_ms = refresh_start.elapsed().as_millis() as u64,
+            action = "reminder_usage_refresh"
+        );
     })
 }
 

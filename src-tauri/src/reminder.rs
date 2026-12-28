@@ -425,12 +425,16 @@ pub fn show_os_notification(
     }
     #[cfg(target_os = "macos")]
     {
-        // dev 模式下宿主是终端，通知身份借用 Terminal（与被移除插件的行为一致）
-        let _ = notify_rust::set_application(if tauri::is_dev() {
-            "com.apple.Terminal".to_string()
+        // dev 模式下宿主是终端，通知身份借用 Terminal（与被移除插件的行为一致）。
+        // v1.3.0（2026-12-28 CI 修复）：set_application 收 `&str`——终端借用分支
+        // 不再 `.to_string()`，发布分支传 `identifier.as_str()`；原两处 E0308
+        // （expected `&str`, found `String`）只在 macOS 目标暴露，Windows 门禁查不出。
+        let ident: &str = if tauri::is_dev() {
+            "com.apple.Terminal"
         } else {
-            identifier
-        });
+            identifier.as_str()
+        };
+        let _ = notify_rust::set_application(ident);
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = &identifier;

@@ -690,6 +690,12 @@ pub fn run() {
                     //   关闭总开关则浮窗一并隐藏（可见态 = enabled && float_enabled）。
                     // - emit status-bar-config-changed → 设置页即时刷新，勾选态与页面一致。
                     "toggle_status_bar" => {
+                        // v1.3.0（2026-12-28 无响应修复①）：原实现在这里同步 `cfg.save(&state.db)`
+                        // ——托盘菜单回调跑在主线程事件循环上，若此刻 db 锁被长任务（自动备份
+                        // 全库导出等）持有，回调无限等锁 → 主线程卡死 → 全部窗口一起无响应
+                        // （用户实测：截图 / 右键托盘 / 浮窗同时失去响应）。
+                        // 现在：内存态与 UI 同步先行（设置页与托盘以内存为准），SQLite 落盘
+                        // 挪到后台线程；持久化失败只记日志不回滚内存态。
                         let state = app.state::<Arc<AppState>>();
                         let mut cfg = *state
                             .status_bar_config
@@ -699,26 +705,37 @@ pub fn run() {
                         if cfg.enabled && !cfg.float_enabled {
                             cfg.float_enabled = true;
                         }
-                        match cfg.save(&state.db) {
-                            Ok(()) => {
-                                *state
-                                    .status_bar_config
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner()) = cfg;
-                                // 菜单勾选态不自动翻转，手动同步（勾选 = enabled）
-                                let _ = status_toggle.set_checked(cfg.enabled);
-                                // 通知前端设置页刷新（托盘 ↔ 页面双向一致）
-                                let _ = app.emit_to("main", "status-bar-config-changed", cfg);
-                                // 同步显隐浮窗（不存在则幂等创建）
-                                let want = cfg.enabled && cfg.float_enabled;
-                                if let Err(e) = float_window::set_float_visible(app, want) {
-                                    tracing::error!(error = %e, "切换悬浮指标条失败");
-                                }
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, "状态栏开关持久化失败");
-                            }
+                        *state
+                            .status_bar_config
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = cfg;
+                        // 菜单勾选态不自动翻转，手动同步（勾选 = enabled）
+                        let _ = status_toggle.set_checked(cfg.enabled);
+                        // 通知前端设置页刷新（托盘 ↔ 页面双向一致）
+                        let _ = app.emit_to("main", "status-bar-config-changed", cfg);
+                        // 同步显隐浮窗（不存在则幂等创建）
+                        let want = cfg.enabled && cfg.float_enabled;
+                        if let Err(e) = float_window::set_float_visible(app, want) {
+                            tracing::error!(error = %e, "切换悬浮指标条失败");
                         }
+                        // 落盘后台化 + 耗时埋点（无响应修复⑤）
+                        let cfg_copy = cfg;
+                        let persist_app = app.clone();
+                        let persist_start = std::time::Instant::now();
+                        std::thread::Builder::new()
+                            .name("tray-persist".into())
+                            .spawn(move || {
+                                let persist_state = persist_app.state::<Arc<AppState>>();
+                                if let Err(e) = cfg_copy.save(&persist_state.db) {
+                                    tracing::error!(error = %e, "状态栏开关持久化失败（后台线程）");
+                                    return;
+                                }
+                                tracing::info!(
+                                    duration_ms = persist_start.elapsed().as_millis() as u64,
+                                    action = "status_bar_config_saved_from_tray"
+                                );
+                            })
+                            .ok();
                     }
                     _ => {}
                 })

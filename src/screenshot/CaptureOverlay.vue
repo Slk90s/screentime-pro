@@ -17,6 +17,8 @@
   修改历史：
     - 2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住（口径①）：工具栏「钉在桌面」按钮 → `createPin(合成图, 选区逻辑坐标)`；
       不写历史 / 不写剪贴板，成功后复用 `screenshot_cancel` 收尾本会话（清帧 + 收遮罩 + 恢复自家窗）。
+    - 2026-12-28 @v1.3.0: 调整 - 工具栏图标辨识度（用户反馈）：撤销按钮改 lucide「undo-2」标准回转箭头、
+      序号按钮改 lucide「list-ordered」编号列表造型（123+三横线，国际通用），替换原自绘图形。
     - 2026-12-25 @v1.3.0: 新增 - P7-A1 标注增强：椭圆（复用矩形的拖拽创建 / 8 手柄缩放 / 移动 / 撤销语义）+
       序号（单击落点按当前序号数 +1，整枚拖动，徽标半径随位数自适应，数字按底色亮度自动取黑/白）；
       工具栏新增「椭圆」「序号」两枚按钮，样式条对序号工具复用字号档位；纯前端 0 IPC。
@@ -158,11 +160,12 @@
       <button class="tb" :class="{ on: tool === 'text' }" :title="t('shot.toolText')" @click="pick('text')">
         <svg viewBox="0 0 20 20" width="18" height="18"><path d="M4 5h12M10 5v11" /></svg>
       </button>
-      <!-- v1.3.0（P7-A1）：序号标注（单击落点自动编号） -->
+      <!-- v1.3.0（2026-12-28）：序号按钮换 lucide「list-ordered」通用编号列表造型——
+           原自绘「圈内一竖一撇」用户反馈辨识度差；123+三横线是国际通用的序号符号 -->
       <button class="tb" :class="{ on: tool === 'number' }" :title="t('shot.toolNumber')" @click="pick('number')">
-        <svg viewBox="0 0 20 20" width="18" height="18">
-          <circle cx="10" cy="10" r="6.6" />
-          <path d="M10 6.6v6.8M8.4 8.1L10 6.6" />
+        <svg viewBox="0 0 24 24" width="18" height="18">
+          <path d="M10 6h11M10 12h11M10 18h11" />
+          <path d="M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
         </svg>
       </button>
       <!-- v1.0.0 的「滑动截长图」按钮已随长图模式整体移除（v1.1.1，2026-10-17） -->
@@ -180,8 +183,12 @@
       </button>
 
       <span class="tb-sep"></span>
+      <!-- v1.3.0（2026-12-28）：撤销按钮换 lucide「undo-2」标准回转箭头——用户反馈原自绘箭头辨识度差 -->
       <button class="tb" :disabled="ops.length === 0" :title="t('shot.undo')" @click="undo">
-        <svg viewBox="0 0 20 20" width="18" height="18"><path d="M8 7H13a4 4 0 0 1 0 8H8M8 7L5 4M8 7L5 10" /></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18">
+          <path d="M9 14 4 9l5-5" />
+          <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />
+        </svg>
       </button>
 
       <span class="tb-sep"></span>

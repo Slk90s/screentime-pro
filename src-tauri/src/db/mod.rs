@@ -121,14 +121,18 @@ pub struct NewSession<'a> {
 }
 
 /// SQLite 封装（bundled 编译，无需系统依赖）
-pub struct AppDb(pub Mutex<Connection>);
+///
+/// v1.3.0（2026-12-28 无响应修复②）：补记 `.1` = `db_path`——自动备份改走**独立只读连接**
+/// （WAL 下读写并行），备份期间不再长期持有主连接 Mutex；此前备份全库导出会锁住
+/// 主连接数十秒，托盘回调等一切拿锁方全部饿等（用户实测三窗口同时无响应）。
+pub struct AppDb(pub Mutex<Connection>, pub std::path::PathBuf);
 
 impl AppDb {
     /// 在应用数据目录打开（或创建）数据库并执行迁移
     pub fn open(app_data_dir: &Path) -> rusqlite::Result<Self> {
         fs::create_dir_all(app_data_dir).ok();
         let path = app_data_dir.join("screentime.db");
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(&path)?;
         // PRAGMA journal_mode=WAL 会返回一行结果，必须用 pragma_update（execute 会报 "Execute returned results"）
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
@@ -184,7 +188,7 @@ impl AppDb {
         );
 
         Self::migrate(&conn)?;
-        Ok(AppDb(Mutex::new(conn)))
+        Ok(AppDb(Mutex::new(conn), path))
     }
 
     fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -238,6 +242,18 @@ impl AppDb {
             conn.pragma_update(None, "user_version", 1)?;
             tracing::info!("数据库迁移 v1 完成：清理 daily_summaries 死表与冗余 idx_apps_proc");
         }
+        // ── v1.3.0（2026-12-28 无响应修复③）：sessions(date, device) 复合索引（幂等重放）──
+        //
+        // sessions 此前**没有任何二级索引**——使用提醒的两个聚合查询
+        // （reminder_day_total / reminder_day_per_app，每 60 秒一轮）都是
+        // `WHERE date=? AND device=?` 的**全表扫描**，库积累数月后单次可达
+        // 百 ms~秒级，期间持有主连接 Mutex，与备份导出等长任务叠加放大无响应
+        // （用户实测：托盘 / 截图 / 浮窗同时失去响应）。
+        // 复合索引让两个查询都走索引范围扫描（当日行数有限，毫秒级）。
+        // 纯幂等加法，不占用 user_version 版本号（与开头「IF NOT EXISTS 重放」同模式）。
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_date_device ON sessions(date, device);",
+        )?;
         Ok(())
     }
 
@@ -1300,11 +1316,43 @@ impl AppDb {
     /// 导出全量数据（应用 + 时段 + 设备名映射）
     /// - `device_filter`：None 或空字符串 → 导出全部设备；Some(id) → 仅导出该设备的 sessions
     /// - apps 表所有应用都导出（不分设备）；device 名映射始终全量
+    ///
+    /// v1.3.0（2026-12-28 无响应修复②）：函数体抽到 [`Self::export_all_on_conn`]；
+    /// 本方法保持原语义（持主连接锁执行，导入/测试路径在用）。
     pub fn export_all_filtered(
         &self,
         device_filter: Option<&str>,
     ) -> rusqlite::Result<ExportBundle> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Self::export_all_on_conn(&conn, device_filter)
+    }
+
+    /// v1.3.0（2026-12-28 无响应修复②）：备份专用导出——**独立只读连接**执行，
+    /// 全程不触碰主连接 Mutex。
+    ///
+    /// 根因回顾：`perform_backup`（后台线程）此前调 `export_all_filtered` 长时间持有
+    /// 主连接锁，托盘回调 / 采样落库 / IPC 查询全部饿等（WAL 允许「读 + 写」并行，
+    /// 主连接锁只是进程内串行化，不是 SQLite 层的必要约束）。
+    /// WAL 模式下只读连接读到的是最新已提交快照，与主连接导出内容一致；
+    /// `busy_timeout(5s)` 兜底偶发的 checkpoint 争用。
+    /// 打开失败（文件缺失等）返回 Err，调用方按备份失败处理。
+    pub fn export_all_filtered_readonly(
+        &self,
+        device_filter: Option<&str>,
+    ) -> rusqlite::Result<ExportBundle> {
+        let conn = Connection::open_with_flags(
+            self.1.clone(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Self::export_all_on_conn(&conn, device_filter)
+    }
+
+    /// 导出核心：在给定连接上执行全量导出（不持任何外部锁）。
+    fn export_all_on_conn(
+        conn: &Connection,
+        device_filter: Option<&str>,
+    ) -> rusqlite::Result<ExportBundle> {
         let mut stmt =
             conn.prepare("SELECT name, process_name, exe_path, category_id, platform FROM apps")?;
         let apps = stmt
@@ -1933,7 +1981,7 @@ mod tests {
         AppDb::migrate(&conn).expect("初始化测试数据库");
         conn.execute("DELETE FROM classification_rules", [])
             .expect("清空种子规则以隔离分页测试");
-        AppDb(Mutex::new(conn))
+        AppDb(Mutex::new(conn), std::path::PathBuf::from(":memory:"))
     }
 
     #[test]
@@ -2128,7 +2176,7 @@ mod tests {
     fn keyboard_test_db() -> AppDb {
         let conn = Connection::open_in_memory().expect("创建内存数据库");
         AppDb::migrate(&conn).expect("初始化测试数据库");
-        AppDb(Mutex::new(conn))
+        AppDb(Mutex::new(conn), std::path::PathBuf::from(":memory:"))
     }
 
     fn stored_key_count(db: &AppDb, device: &str, date: &str, key_id: i32) -> i64 {
@@ -2605,7 +2653,7 @@ mod tests {
     fn export_all_filtered_completes_without_deadlock() {
         let conn = Connection::open_in_memory().expect("创建内存数据库");
         AppDb::migrate(&conn).expect("初始化测试数据库");
-        let db = Arc::new(AppDb(Mutex::new(conn)));
+        let db = Arc::new(AppDb(Mutex::new(conn), std::path::PathBuf::from(":memory:")));
         db.set_setting("device_name:dev-a", "Device A")
             .expect("写入设备名");
 

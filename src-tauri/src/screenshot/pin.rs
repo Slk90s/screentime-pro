@@ -254,7 +254,13 @@ pub fn create_pin_window(
         }
     }
 
-    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    // v1.3.0（2026-12-28 无响应修复④）：贴图窗用独立 WebView2 数据目录——
+    // 与主窗 / 浮窗 / 截图遮罩的浏览器进程分离，贴图窗自身抖动不再波及主窗与浮窗。
+    // 目录挂在 app data 下固定名（`pin-webview`），同一目录的多个贴图窗共享一个
+    // 浏览器进程（避免每张贴图一个进程的内存暴涨）。
+    // ⚠️ capture 静态遮罩窗受 Tauri 2.11 窗口配置限制（WindowConfig 无 dataDirectory）
+    // 仍与主窗共享进程——前端合成耗时优化（raw IPC 等）另列待办。
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("ScreenTime Pin")
         .inner_size(lw, lh)
         .position(px, py)
@@ -265,6 +271,12 @@ pub fn create_pin_window(
         .shadow(false)
         .transparent(true)
         .focused(false);
+    #[cfg(windows)]
+    {
+        if let Ok(dir) = app.path().app_local_data_dir() {
+            builder = builder.data_directory(dir.join("pin-webview"));
+        }
+    }
     match builder.build() {
         Ok(_) => {
             // 先落状态再发事件；前端首次加载慢收不到事件也会主动 take_pin_ready

@@ -1121,6 +1121,9 @@ pub async fn screenshot_commit(
     copy: bool,
     save: bool,
 ) -> Result<ScreenshotResult, String> {
+    // v1.3.0（无响应修复⑤）：提交链路耗时埋点——本命令跑在 async worker 不占主线程，
+    // 但 4K 大图的 base64 解码 + 剪贴板写入耗时可观；日志用于量化「截图后卡顿」的真实分布。
+    let commit_start = std::time::Instant::now();
     let state = app
         .try_state::<ScreenshotState>()
         .ok_or_else(|| "截图状态未初始化".to_string())?;
@@ -1209,6 +1212,13 @@ pub async fn screenshot_commit(
     // 反过来会被 restore_self 重新显示，且前端不再用无序号保护的 hide 兜底。
     restore_self(&app, &state);
     hide_capture_window(&app);
+    tracing::info!(
+        duration_ms = commit_start.elapsed().as_millis() as u64,
+        bytes = png.len(),
+        w = ow,
+        h = oh,
+        action = "screenshot_commit"
+    );
     Ok(result)
 }
 
