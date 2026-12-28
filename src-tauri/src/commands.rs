@@ -1880,18 +1880,27 @@ async fn sampling_loop(state: Arc<AppState>) {
                 }
                 // 不在此立即收尾：不足 MIN_SESSION_SECS 的短会话会因此被丢弃。
                 // 保留会话并记录首次暂停点；恢复时按应用是否变化决定平移或在暂停点收尾。
-                let mut cur = state.current.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(active) = cur.as_mut() {
-                    let first_pause = active.paused_at.is_none();
-                    pause_active_session(active, Local::now());
-                    if first_pause {
-                        tracing::debug!(
-                            app = %active.app.process_name,
-                            "当前无前台应用，暂停当前会话计时"
-                        );
+                // 🔴 v1.3.1（2026-12-28 挂死根因）：**guard 必须在此块内释放**。
+                // 原实现 `cur` 直接绑在分支作用域，活到下方 `tick_reminder`——而
+                // tick_reminder 内部（L1772）也要拿 `current`：同线程对 std Mutex
+                // 重入 = futex 永久自等。触发条件是「前台是自家窗口」（截图遮罩
+                // 置顶 / 启动恢复浮窗）；前端每秒轮询 get_current_foreground 的
+                // 主线程随后同锁排队 → 主线程卡死 → 全窗口 AppHang。
+                // tick_reminder 的这些调用点是 v1.3.0 P7-C 新增，v1.2.x 无此死锁。
+                {
+                    let mut cur = state.current.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(active) = cur.as_mut() {
+                        let first_pause = active.paused_at.is_none();
+                        pause_active_session(active, Local::now());
+                        if first_pause {
+                            tracing::debug!(
+                                app = %active.app.process_name,
+                                "当前无前台应用，暂停当前会话计时"
+                            );
+                        }
                     }
                 }
-                // v1.3.0（P7-C）：无前台也算「非 active」拍，需要推进连续使用空闲计时
+                // guard 已释放，此处 tick_reminder 拿 current 安全
                 tick_reminder(&state, now, &mut reminder_ctx);
                 continue;
             }
@@ -2028,24 +2037,34 @@ async fn sampling_loop(state: Arc<AppState>) {
             let end = pause_end.or(active.paused_at).unwrap_or(now);
             finalize_active_session(&state, &active, end);
         }
-        {
+        // 🔴 v1.3.1（2026-12-28 挂死修复②）：db 写与 tick_reminder 都不得在持
+        // `current` 锁时进行——前者会让主线程每秒轮询的 get_current_foreground
+        // 在 SQLite busy 时排队（busy_timeout 最多 5s → UI 卡顿）；后者与
+        // tick_reminder 内部（L1772）重入同一把锁 = 自死锁。采样循环单任务
+        // 串行，「锁外写库 → 锁内回填」不存在并发 tick 竞态。
+        let need_new = {
+            let cur = state.current.lock().unwrap_or_else(|e| e.into_inner());
+            cur.is_none()
+        };
+        if need_new {
+            let process_name = fg.process_name.clone();
+            let app_id = match state.db.upsert_app(
+                &fg.name,
+                &fg.process_name,
+                fg.exe_path.as_deref(),
+                &category,
+                platform,
+            ) {
+                Ok(id) => id,
+                Err(e) => {
+                    tracing::error!(error = %e, process = %fg.process_name, name = %fg.name, "upsert_app 失败，跳过本 tick");
+                    // 锁外调用：tick_reminder 内部要拿 current，此处安全
+                    tick_reminder(&state, now, &mut reminder_ctx);
+                    continue;
+                }
+            };
             let mut cur = state.current.lock().unwrap_or_else(|e| e.into_inner());
             if cur.is_none() {
-                let process_name = fg.process_name.clone();
-                let app_id = match state.db.upsert_app(
-                    &fg.name,
-                    &fg.process_name,
-                    fg.exe_path.as_deref(),
-                    &category,
-                    platform,
-                ) {
-                    Ok(id) => id,
-                    Err(e) => {
-                        tracing::error!(error = %e, process = %fg.process_name, name = %fg.name, "upsert_app 失败，跳过本 tick");
-                        tick_reminder(&state, now, &mut reminder_ctx);
-                        continue;
-                    }
-                };
                 *cur = Some(ActiveSession {
                     app: fg,
                     app_id,
@@ -2054,30 +2073,31 @@ async fn sampling_loop(state: Arc<AppState>) {
                     last_input_at: now,
                     paused_at: None,
                 });
-                let already_covered = state
-                    .rules
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .any(|r| r.enabled && r.field == "process_name" && r.pattern == process_name);
-                if !already_covered {
-                    let st = Arc::clone(&state);
-                    let pn = process_name.clone();
-                    let cat = category.clone();
-                    tauri::async_runtime::spawn(async move {
-                        // v0.9.2：改用 ensure_rule（存在则跳过插入）——
-                        // 既天然幂等（并发也不会重复），又不会把用户手动禁用的自动规则重新启用。
-                        if let Ok(_inserted) =
-                            st.db.ensure_rule("process_name", "equals", &pn, &cat, 0)
-                        {
-                            if let Ok(new_rules) = st.db.load_rules() {
-                                if let Ok(mut guard) = st.rules.lock() {
-                                    *guard = new_rules;
-                                }
+            }
+            // 自动规则兜底：新会话的应用若无用户规则覆盖则登记（rules 锁与 current 无锁序交叉）
+            let already_covered = state
+                .rules
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|r| r.enabled && r.field == "process_name" && r.pattern == process_name);
+            if !already_covered {
+                let st = Arc::clone(&state);
+                let pn = process_name.clone();
+                let cat = category.clone();
+                tauri::async_runtime::spawn(async move {
+                    // v0.9.2：改用 ensure_rule（存在则跳过插入）——
+                    // 既天然幂等（并发也不会重复），又不会把用户手动禁用的自动规则重新启用。
+                    if let Ok(_inserted) =
+                        st.db.ensure_rule("process_name", "equals", &pn, &cat, 0)
+                    {
+                        if let Ok(new_rules) = st.db.load_rules() {
+                            if let Ok(mut guard) = st.rules.lock() {
+                                *guard = new_rules;
                             }
                         }
-                    });
-                }
+                    }
+                });
             }
         }
         // v1.3.0（P7-C）：正常拍末尾做一次使用提醒判定
