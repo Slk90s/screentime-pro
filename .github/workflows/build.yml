@@ -66,25 +66,9 @@ jobs:
           tagName: "v__VERSION__"
           releaseName: "v__VERSION__"
           releaseBody: |
-            ### 屏幕时间管家 ScreenTime Pro — v1.3.0
+            ### ScreenTime Pro - v__VERSION__
 
-            本版为功能更新（含未单独发布的 v1.2.17 桌宠下线）：CSV 导出、截图标注与贴图、窗口标题脱敏、使用提醒通知，并整体移除桌宠。
-
-            新增：
-            - 使用记录一键导出 CSV（会话明细 / 日汇总），入口在设置页「备份与多设备合并」。
-            - 截图新增椭圆与序号标注工具；截图可「钉在桌面」成置顶贴图小窗（上限 8 张，超出自动淘汰最旧）。
-            - 窗口标题脱敏：按规则对开启后新采集的标题隐藏或打码，历史记录不回填改写。
-            - 使用提醒：每日总时长 / 单应用每日 / 连续使用休息三类规则，触发系统通知，发送失败降级为应用内提示。
-            - 设置页排版整理：冗长说明收进「?」详情，规则编辑移入二级页。
-
-            移除与修复：
-            - 桌宠功能整体下线（相关窗口与 16 条 IPC 删除，悬浮条拖拽能力保留）。
-            - Windows 自启动不再误注册开发环境路径，发布版路径自愈；macOS Tooltip 点击钉住后不关闭。
-
-            验证：Rust **191 项测试通过**，Clippy 零警告，vue-tsc 和 vite build 由 CI 把关；IPC 92，数据库结构无变更，升级无需清库。
-
-            仍需实机确认：Windows 系统通知 Toast（安装版生效）、贴图钉住多显示器回落、macOS 与 Linux 新功能链路。
-
+            See [CHANGELOG.md](https://github.com/Slk90s/screentime-pro/blob/main/CHANGELOG.md) for the full release notes of this version.
           releaseDraft: false
           prerelease: false
           # 手动验收只产出 workflow artifacts，不创建 Release；只有 tag 推送才发布。
@@ -158,25 +142,9 @@ jobs:
           tagName: "v__VERSION__"
           releaseName: "v__VERSION__"
           releaseBody: |
-            ### 屏幕时间管家 ScreenTime Pro — v1.3.0
+            ### ScreenTime Pro - v__VERSION__
 
-            本版为功能更新（含未单独发布的 v1.2.17 桌宠下线）：CSV 导出、截图标注与贴图、窗口标题脱敏、使用提醒通知，并整体移除桌宠。
-
-            新增：
-            - 使用记录一键导出 CSV（会话明细 / 日汇总），入口在设置页「备份与多设备合并」。
-            - 截图新增椭圆与序号标注工具；截图可「钉在桌面」成置顶贴图小窗（上限 8 张，超出自动淘汰最旧）。
-            - 窗口标题脱敏：按规则对开启后新采集的标题隐藏或打码，历史记录不回填改写。
-            - 使用提醒：每日总时长 / 单应用每日 / 连续使用休息三类规则，触发系统通知，发送失败降级为应用内提示。
-            - 设置页排版整理：冗长说明收进「?」详情，规则编辑移入二级页。
-
-            移除与修复：
-            - 桌宠功能整体下线（相关窗口与 16 条 IPC 删除，悬浮条拖拽能力保留）。
-            - Windows 自启动不再误注册开发环境路径，发布版路径自愈；macOS Tooltip 点击钉住后不关闭。
-
-            验证：Rust **191 项测试通过**，Clippy 零警告，vue-tsc 和 vite build 由 CI 把关；IPC 92，数据库结构无变更，升级无需清库。
-
-            仍需实机确认：Windows 系统通知 Toast（安装版生效）、贴图钉住多显示器回落、macOS 与 Linux 新功能链路。
-
+            See [CHANGELOG.md](https://github.com/Slk90s/screentime-pro/blob/main/CHANGELOG.md) for the full release notes of this version.
           releaseDraft: false
           prerelease: false
           # 手动验收只产出 workflow artifacts，不创建 Release；只有 tag 推送才发布。
@@ -238,25 +206,9 @@ jobs:
           tagName: "v__VERSION__"
           releaseName: "v__VERSION__"
           releaseBody: |
-            ### 屏幕时间管家 ScreenTime Pro — v1.3.0
+            ### ScreenTime Pro - v__VERSION__
 
-            本版为功能更新（含未单独发布的 v1.2.17 桌宠下线）：CSV 导出、截图标注与贴图、窗口标题脱敏、使用提醒通知，并整体移除桌宠。
-
-            新增：
-            - 使用记录一键导出 CSV（会话明细 / 日汇总），入口在设置页「备份与多设备合并」。
-            - 截图新增椭圆与序号标注工具；截图可「钉在桌面」成置顶贴图小窗（上限 8 张，超出自动淘汰最旧）。
-            - 窗口标题脱敏：按规则对开启后新采集的标题隐藏或打码，历史记录不回填改写。
-            - 使用提醒：每日总时长 / 单应用每日 / 连续使用休息三类规则，触发系统通知，发送失败降级为应用内提示。
-            - 设置页排版整理：冗长说明收进「?」详情，规则编辑移入二级页。
-
-            移除与修复：
-            - 桌宠功能整体下线（相关窗口与 16 条 IPC 删除，悬浮条拖拽能力保留）。
-            - Windows 自启动不再误注册开发环境路径，发布版路径自愈；macOS Tooltip 点击钉住后不关闭。
-
-            验证：Rust **191 项测试通过**，Clippy 零警告，vue-tsc 和 vite build 由 CI 把关；IPC 92，数据库结构无变更，升级无需清库。
-
-            仍需实机确认：Windows 系统通知 Toast（安装版生效）、贴图钉住多显示器回落、macOS 与 Linux 新功能链路。
-
+            See [CHANGELOG.md](https://github.com/Slk90s/screentime-pro/blob/main/CHANGELOG.md) for the full release notes of this version.
           releaseDraft: false
           prerelease: false
           release: false
