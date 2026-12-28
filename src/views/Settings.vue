@@ -347,9 +347,6 @@
           {{ t("settings.keyboardPrivacy") }}
           <Tooltip :content="t('settings.keyboardPrivacyDetail')" />
         </p>
-        <div class="btn-row">
-          <button class="ghost-btn" @click="confirmClearKeyboard">{{ t("settings.keyboardClear") }}</button>
-        </div>
       </div>
     </div>
 
@@ -1164,6 +1161,10 @@
           </button>
           <button class="danger-btn" @click="openDevicePrune">
             <AppIcon name="trash" :size="14" /> {{ t("settings.pruneByDevice") }}
+          </button>
+          <!-- v1.3.3：清除键盘统计移入危险区（原在键盘统计卡片内，属于不可逆数据清理） -->
+          <button class="danger-btn" @click="confirmClearKeyboard">
+            <AppIcon name="trash" :size="14" /> {{ t("settings.keyboardClear") }}
           </button>
         </div>
         <p class="danger-hint">{{ t("settings.dangerHint") }}</p>

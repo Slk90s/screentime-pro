@@ -210,8 +210,18 @@ fn compute_pin_geometry(app: &AppHandle, x: f64, y: f64, width: f64, height: f64
 // ===== IPC 命令（v1.3.0 · P7-A2，+3）=====
 
 /// 创建一张贴图窗口：存载荷 → 超限关最旧 → 建无边框置顶窗 → 发 `pin-ready`（前端另有 take 兜底）。
+///
+/// 🔴 v1.3.3（2026-12-28 二次实机修复）**必须保持 async**。真机证据链：
+/// Windows 上贴图卡死而 macOS 不卡、卡死时日志连入口都没有但后端采样/提醒线程全活
+/// ——Tauri 2 的**同步命令在主线程执行**，主线程同步 `build()` 要等 WebView2 控制器
+/// 创建回调，而该回调需要主线程消息循环泵消息 → 自己堵死自己（死锁）；
+/// macOS 的 NSWindow 是同步创建、无需等回调，故不卡。
+/// v1.3.2 撤独立数据目录只是拆掉了排障路上的第一层混淆（WebView2 同进程单浏览器
+/// 实例限制是真实存在的，但不是本卡死的主因）。async 命令跑在 async runtime 线程，
+/// `build()` 从非主线程调用时内部 dispatch 到主线程事件循环排队处理，不会死锁。
+/// ⚠️ 后续若有人在 Windows 上新增「动态建 webview 窗」的命令，一律 async。
 #[tauri::command]
-pub fn create_pin_window(
+pub async fn create_pin_window(
     app: AppHandle,
     state: tauri::State<'_, std::sync::Arc<crate::AppState>>,
     png_base64: String,
@@ -220,6 +230,7 @@ pub fn create_pin_window(
     width: f64,
     height: f64,
 ) -> Result<String, String> {
+    tracing::info!(action = "create_pin_window_enter");
     let b64 = png_base64.trim();
     if b64.is_empty() {
         return Err("贴图数据为空".into());
@@ -254,14 +265,9 @@ pub fn create_pin_window(
         }
     }
 
-    // 🔴 v1.3.2（2026-12-28 实机卡死修复）：撤掉 v1.3.0 修复④给贴图窗设的独立
-    // WebView2 数据目录（`pin-webview`）。**WebView2 在同一进程内只允许一个浏览器
-    // 进程实例**（由首个 Environment 的 user data folder 决定），对同进程后续
-    // Environment 换目录会创建失败/挂起——真机表现正是：点「贴图钉住」后
-    // `create_pin_window`（主线程命令）在 `build()` 里永久等待 WebView2 环境
-    // 创建回调，日志连「贴图窗已创建」都没有，遮罩窗/主窗随之全部无响应。
-    // 贴图窗与主窗 / 浮窗 / 遮罩窗共享同一数据目录（同一浏览器进程）；
-    // 「贴图窗抖动波及主窗」的隔离诉求留待 Tauri/WebView2 支持同进程多目录后再做。
+    // v1.3.2 撤掉了 v1.3.0 修复④的独立 WebView2 数据目录（`pin-webview`）：同一进程
+    // 只允许一个浏览器进程实例，换目录建环境会失败/挂起。贴图窗与主窗 / 浮窗 / 遮罩窗
+    // 共享同一数据目录；真死锁主因见本函数 doc 注释（同步命令主线程建窗）。
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("ScreenTime Pin")
         .inner_size(lw, lh)
