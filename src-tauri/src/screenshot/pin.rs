@@ -254,13 +254,15 @@ pub fn create_pin_window(
         }
     }
 
-    // v1.3.0（2026-12-28 无响应修复④）：贴图窗用独立 WebView2 数据目录——
-    // 与主窗 / 浮窗 / 截图遮罩的浏览器进程分离，贴图窗自身抖动不再波及主窗与浮窗。
-    // 目录挂在 app data 下固定名（`pin-webview`），同一目录的多个贴图窗共享一个
-    // 浏览器进程（避免每张贴图一个进程的内存暴涨）。
-    // ⚠️ capture 静态遮罩窗受 Tauri 2.11 窗口配置限制（WindowConfig 无 dataDirectory）
-    // 仍与主窗共享进程——前端合成耗时优化（raw IPC 等）另列待办。
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    // 🔴 v1.3.2（2026-12-28 实机卡死修复）：撤掉 v1.3.0 修复④给贴图窗设的独立
+    // WebView2 数据目录（`pin-webview`）。**WebView2 在同一进程内只允许一个浏览器
+    // 进程实例**（由首个 Environment 的 user data folder 决定），对同进程后续
+    // Environment 换目录会创建失败/挂起——真机表现正是：点「贴图钉住」后
+    // `create_pin_window`（主线程命令）在 `build()` 里永久等待 WebView2 环境
+    // 创建回调，日志连「贴图窗已创建」都没有，遮罩窗/主窗随之全部无响应。
+    // 贴图窗与主窗 / 浮窗 / 遮罩窗共享同一数据目录（同一浏览器进程）；
+    // 「贴图窗抖动波及主窗」的隔离诉求留待 Tauri/WebView2 支持同进程多目录后再做。
+    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("ScreenTime Pin")
         .inner_size(lw, lh)
         .position(px, py)
@@ -271,12 +273,6 @@ pub fn create_pin_window(
         .shadow(false)
         .transparent(true)
         .focused(false);
-    #[cfg(windows)]
-    {
-        if let Ok(dir) = app.path().app_local_data_dir() {
-            builder = builder.data_directory(dir.join("pin-webview"));
-        }
-    }
     match builder.build() {
         Ok(_) => {
             // 先落状态再发事件；前端首次加载慢收不到事件也会主动 take_pin_ready
