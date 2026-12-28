@@ -1,10 +1,19 @@
 <!--
   通用说明提示：设置页浮层与浮窗流内展开，支持 hover、focus、点击和 Escape。
   修改历史：2026-11-30 @v1.2.14 新增；修复 focus/click 冲突与浮窗裁切。
+            2026-12-24 @v1.2.17 修复 macOS 点击钉住后不关闭：WebKit 点击按钮不聚焦、
+            点击非可聚焦元素也不触发 blur，改为文档级 pointerdown + 窗口 blur 收尾。
 -->
 <template>
-  <span class="tooltip-host" :class="{ inline }" @mouseenter="hovered = true" @mouseleave="hovered = false">
+  <span
+    ref="host"
+    class="tooltip-host"
+    :class="{ inline }"
+    @mouseenter="hovered = true"
+    @mouseleave="hovered = false"
+  >
     <button
+      ref="trigger"
       type="button"
       class="tooltip-trigger"
       :aria-label="label || t('common.moreInfo')"
@@ -13,7 +22,7 @@
       @click.stop="onToggleClick"
       @focus="focused = true"
       @blur="focused = false; pinned = false"
-      @keydown.esc.stop="hovered = false; focused = false; pinned = false"
+      @keydown.esc.stop="close"
     >
       <AppIcon name="info" :size="13" />
       <span v-if="triggerText" class="trigger-text">{{ triggerText }}</span>
@@ -29,7 +38,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import AppIcon from "./AppIcon.vue";
 
@@ -41,19 +50,49 @@ withDefaults(defineProps<{
   triggerText?: string;
 }>(), { placement: "start", inline: false });
 const { t } = useI18n();
+const host = ref<HTMLElement | null>(null);
+const trigger = ref<HTMLButtonElement | null>(null);
 const hovered = ref(false);
 const focused = ref(false);
 const pinned = ref(false);
 const open = computed(() => hovered.value || focused.value || pinned.value);
 const tooltipId = `tooltip-${Math.random().toString(36).slice(2)}`;
-function onToggleClick(): void {
+
+function close(): void {
+  hovered.value = false;
+  focused.value = false;
+  pinned.value = false;
+}
+
+function onToggleClick(e: Event): void {
   if (pinned.value) {
     pinned.value = false;
     focused.value = false;
-  } else {
-    pinned.value = true;
+    trigger.value?.blur();
+    return;
   }
+  // macOS WebKit 点击 <button> 不会自动聚焦，显式聚焦后 Esc / 失焦才能收尾
+  (e.currentTarget as HTMLButtonElement | null)?.focus();
+  pinned.value = true;
 }
+
+// WebKit 下点击非可聚焦元素不会让已聚焦元素 blur，单靠 @blur 关不掉钉住的提示：
+// 在捕获阶段监听文档按下，落在提示之外即关闭（不受子元素 stopPropagation 影响）
+function onDocumentPointerDown(e: PointerEvent): void {
+  if (open.value && !host.value?.contains(e.target as Node)) close();
+}
+function onWindowBlur(): void {
+  close();
+}
+
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+  window.addEventListener("blur", onWindowBlur);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+  window.removeEventListener("blur", onWindowBlur);
+});
 </script>
 
 <style scoped>

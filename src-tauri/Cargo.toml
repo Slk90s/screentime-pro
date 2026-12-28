@@ -22,7 +22,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.0.0", features = [] }
 
 [dependencies]
-# v0.6.0-beta 桌宠透明窗口需要 macos-private-api（macOS 透明窗体依赖 NSWindow 私有 API）
+# 悬浮条 / 截图遮罩等透明窗口需要 macos-private-api（macOS 透明窗体依赖 NSWindow 私有 API）
 tauri = { version = "2.0.0", features = ["macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -120,6 +120,16 @@ base64 = "0.22"
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tauri-plugin-global-shortcut = "2"
+# v1.3.0（P7-C · M4）：使用提醒的系统通知。仅 Rust 侧发送，不引入前端通知包，
+# capabilities 不放开前端通知权限。
+# v1.3.0 修复（审查 G2）：**弃用 tauri-plugin-notification**——其桌面 `show()` 把真实投递
+# 丢进 `async_runtime::spawn` 并用 `let _ =` 吞掉结果、同步立即返回 `Ok(())`，OS 层发送失败
+# （Linux 无通知服务 / macOS 未授权 / Windows Toast 失败）前端永远收不到 Err，
+# 「发送失败降级应用内提示」与「测试提醒报失败」全部失效。改为**直接依赖 notify-rust**
+# （插件底层用的同一实现）同步发送拿真实 Result；Windows AppUserModelID / macOS 应用
+# 标识的差异处理在 `reminder::show_os_notification` 复刻。
+# 版本锁定 `=`：与被移除的插件 2.4.0 锁文件里的版本一致（4.18.2），防止 semver 漂移抬高 MSRV。
+notify-rust = "=4.18.2"
 # ⚠️ 精确 pin：ort 是 RC 预发布版，Cargo 对 pre-release 的兼容规则会把
 # "2.0.0-rc.13" 解析到更新的 rc（rc.14 起breaking：Environment 必须显式 build 传参），
 # 曾导致 v1.1.0 三平台 CI 全挂（E0599 commit 不存在 / E0061 builder 缺参）。

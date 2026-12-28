@@ -38,6 +38,8 @@
 //!
 //! ## 修改历史
 //!
+//! - 2026-12-25 @v1.3.0: 新增 - CSV 导出查询 `csv_session_rows` / `csv_daily_rows`
+//!   （P7-D；设备过滤语义与 `export_all_filtered` 一致）。**IPC 数量以命令层为准，DDL 不变**。
 //! - 2026-12-05 @v1.2.16: 重构 - 引入 **`PRAGMA user_version` 版本化迁移**（迁移 v1）：
 //!   DROP 死表 `daily_summaries`（v1.2.5 停写，唯一残留引用 prune_old 的 DELETE 一并移除）
 //!   与冗余索引 `idx_apps_proc`（与 UNIQUE(process_name,platform) 隐式索引重复）；
@@ -621,24 +623,61 @@ impl AppDb {
             _ => "",
         };
         let mut stmt = conn.prepare(&format!(
-            "SELECT a.id, a.name, a.category_id, SUM(s.duration_seconds), COUNT(*), a.icon_blob
+            "SELECT a.id, a.name, a.process_name, a.category_id, SUM(s.duration_seconds), COUNT(*), a.icon_blob
              FROM sessions s JOIN apps a ON s.app_id = a.id
              WHERE {date_clause}{dev_clause}
              GROUP BY a.id
              ORDER BY SUM(s.duration_seconds) DESC"
         ))?;
         let rows = stmt.query_map(p.as_slice(), |r| {
-            let icon: Option<Vec<u8>> = r.get(5)?;
+            let icon: Option<Vec<u8>> = r.get(6)?;
             Ok(AppRankingOut {
                 app_id: r.get(0)?,
                 app_name: r.get(1)?,
-                category_id: r.get(2)?,
-                total_seconds: r.get(3)?,
-                session_count: r.get(4)?,
+                // v1.3.0（P7-C）：补 process_name，供使用提醒的应用选择器使用
+                process_name: r.get(2)?,
+                category_id: r.get(3)?,
+                total_seconds: r.get(4)?,
+                session_count: r.get(5)?,
                 icon_base64: icon.as_deref().map(to_base64),
             })
         })?;
         rows.collect()
+    }
+
+    /// v1.3.0（P7-C）：某本地日期、某设备已落库的使用总秒数（使用提醒判定用）。
+    /// 参数化本地日期（`sessions.date` 存的就是本地日历日期，禁止 `date('now')`）。
+    pub fn reminder_day_total(&self, date: &str, device: &str) -> rusqlite::Result<i64> {
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row(
+            "SELECT COALESCE(SUM(duration_seconds), 0) FROM sessions WHERE date = ?1 AND device = ?2",
+            rusqlite::params![date, device],
+            |row| row.get(0),
+        )
+    }
+
+    /// v1.3.0（P7-C）：某本地日期、某设备按 `process_name` 汇总的已落库秒数（使用提醒判定用）。
+    pub fn reminder_day_per_app(
+        &self,
+        date: &str,
+        device: &str,
+    ) -> rusqlite::Result<std::collections::HashMap<String, i64>> {
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare(
+            "SELECT a.process_name, SUM(s.duration_seconds)
+             FROM sessions s JOIN apps a ON s.app_id = a.id
+             WHERE s.date = ?1 AND s.device = ?2
+             GROUP BY a.process_name",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![date, device], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (process_name, seconds) = row?;
+            out.insert(process_name, seconds);
+        }
+        Ok(out)
     }
 
     /// 总览卡片数据
@@ -1369,24 +1408,99 @@ impl AppDb {
         drop(key_stmt);
         drop(stmt2);
         drop(stmt);
-        // 当前连接已持锁，不能调用会再次获取 self.0 的 get_setting_result。
-        let pet_state = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key='pet_state'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
 
         Ok(ExportBundle {
             version: 2,
             exported_at: Local::now().to_rfc3339(),
             devices,
-            pet_state,
             apps,
             sessions,
             key_usage,
         })
+    }
+
+    /// v1.3.0（P7-D）：CSV 导出——会话明细（按开始时间倒序）。
+    ///
+    /// `device_filter` 语义与 `export_all_filtered` 一致：None / 空字符串 → 全部设备；
+    /// Some(id) → 仅该设备。`window_title` 为库内值（若已启用脱敏则为脱敏后文本）。
+    pub fn csv_session_rows(
+        &self,
+        device_filter: Option<&str>,
+    ) -> rusqlite::Result<Vec<CsvSessionRow>> {
+        fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CsvSessionRow> {
+            Ok(CsvSessionRow {
+                date: row.get(0)?,
+                start_at: row.get(1)?,
+                end_at: row.get(2)?,
+                duration_seconds: row.get(3)?,
+                app_name: row.get(4)?,
+                process_name: row.get(5)?,
+                category_id: row.get(6)?,
+                device: row.get(7)?,
+                window_title: row.get(8)?,
+            })
+        }
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let filtered = device_filter.filter(|id| !id.is_empty());
+        let base = "SELECT s.date, s.start_at, s.end_at, s.duration_seconds,
+                           a.name, a.process_name, a.category_id, s.device, s.window_title
+                    FROM sessions s JOIN apps a ON s.app_id = a.id";
+        let order = " ORDER BY s.start_at DESC, s.id DESC";
+        let rows = match filtered {
+            Some(id) => {
+                let sql = format!("{base} WHERE s.device = ?1{order}");
+                let mut stmt = conn.prepare(&sql)?;
+                let mapped = stmt.query_map(params![id], map_row)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            }
+            None => {
+                let sql = format!("{base}{order}");
+                let mut stmt = conn.prepare(&sql)?;
+                let mapped = stmt.query_map([], map_row)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            }
+        };
+        Ok(rows)
+    }
+
+    /// v1.3.0（P7-D）：CSV 导出——按「本地日期 + 应用 + 设备」聚合的日汇总。
+    ///
+    /// `sessions.date` 存的是本地日历日期（写入侧 `Local::now()`），这里直接 `GROUP BY s.date`，
+    /// 不使用 SQLite `date('now')`（UTC）。`device_filter` 语义同上。
+    pub fn csv_daily_rows(&self, device_filter: Option<&str>) -> rusqlite::Result<Vec<CsvDailyRow>> {
+        fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CsvDailyRow> {
+            Ok(CsvDailyRow {
+                date: row.get(0)?,
+                app_name: row.get(1)?,
+                process_name: row.get(2)?,
+                category_id: row.get(3)?,
+                device: row.get(4)?,
+                total_seconds: row.get(5)?,
+                session_count: row.get(6)?,
+            })
+        }
+        let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let filtered = device_filter.filter(|id| !id.is_empty());
+        let base = "SELECT s.date, a.name, a.process_name, a.category_id, s.device,
+                           SUM(s.duration_seconds) AS total_seconds, COUNT(*) AS session_count
+                    FROM sessions s JOIN apps a ON s.app_id = a.id";
+        let tail = " GROUP BY s.date, a.id, a.name, a.process_name, a.category_id, s.device
+                     ORDER BY s.date DESC, total_seconds DESC, a.name ASC";
+        let rows = match filtered {
+            Some(id) => {
+                let sql = format!("{base} WHERE s.device = ?1{tail}");
+                let mut stmt = conn.prepare(&sql)?;
+                let mapped = stmt.query_map(params![id], map_row)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            }
+            None => {
+                let sql = format!("{base}{tail}");
+                let mut stmt = conn.prepare(&sql)?;
+                let mapped = stmt.query_map([], map_row)?;
+                mapped.collect::<Result<Vec<_>, _>>()?
+            }
+        };
+        Ok(rows)
     }
 
     /// 导入全量数据并合并（按 start_at+app_id+device 去重，幂等）
@@ -1401,18 +1515,6 @@ impl AppDb {
                 ),
             )));
         }
-        // 备份里的桌宠状态必须是 JSON object。校验必须先于任何 SQL 写入：
-        // 否则非法 pet_state 会在导入后污染设置，甚至已经写入部分设备/应用数据。
-        if let Some(json) = &bundle.pet_state {
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
-                .map(|_| ())
-                .map_err(|error| {
-                    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("bundle.pet_state must be a JSON object: {error}"),
-                    )))
-                })?;
-        }
 
         let mut conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         // v1.2.16：整个导入包进一个事务 —— 此前逐条 autocommit，中途失败
@@ -1424,13 +1526,6 @@ impl AppDb {
             tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1,?2) ON CONFLICT(key) DO NOTHING",
                 params![format!("device_name:{}", id), name],
-            )?;
-        }
-        if let Some(json) = &bundle.pet_state {
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES ('pet_state', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                params![json],
             )?;
         }
         // 先 upsert 应用（按 process_name+platform 去重，与设备无关）
@@ -2505,15 +2600,14 @@ mod tests {
         assert_eq!(remaining, 0);
     }
 
-    /// 回归：导出复用已持锁连接，必须完成且带上桌宠状态。
+    /// 回归：导出复用已持锁连接，必须完成且带上设备名映射。
     #[test]
-    fn export_all_filtered_completes_and_includes_pet_state() {
+    fn export_all_filtered_completes_without_deadlock() {
         let conn = Connection::open_in_memory().expect("创建内存数据库");
         AppDb::migrate(&conn).expect("初始化测试数据库");
         let db = Arc::new(AppDb(Mutex::new(conn)));
-        let pet_state = r#"{"mood":"happy","level":7}"#;
-        db.set_setting("pet_state", pet_state)
-            .expect("写入桌宠状态");
+        db.set_setting("device_name:dev-a", "Device A")
+            .expect("写入设备名");
 
         let export_db = Arc::clone(&db);
         let (tx, rx) = mpsc::channel();
@@ -2528,57 +2622,93 @@ mod tests {
         let bundle = result.expect("导出应成功");
 
         assert_eq!(
-            bundle.pet_state.as_deref(),
-            Some(pet_state),
-            "导出必须包含 settings 中的 pet_state"
+            bundle.devices.get("dev-a").map(String::as_str),
+            Some("Device A"),
+            "导出必须包含 settings 中的设备名映射"
         );
     }
 
-    /// 回归：非法桌宠状态必须在首条 SQL 写入前拒绝，且不得覆盖现有设置。
+    /// v1.3.0（P7-D）：CSV 查询必须联结 apps 取名称/分类、按设备过滤、日汇总正确累加。
     #[test]
-    fn import_rejects_invalid_pet_state_before_writing_settings() {
-        for invalid in ["not-json", "null", "[]", r#""text""#, "42"] {
-            let conn = Connection::open_in_memory().expect("创建内存数据库");
-            AppDb::migrate(&conn).expect("初始化测试数据库");
-            let db = AppDb(Mutex::new(conn));
-            let original_pet_state = r#"{"mood":"happy","level":7}"#;
-            db.set_setting("pet_state", original_pet_state)
-                .expect("写入原桌宠状态");
-            db.set_setting("device_name:existing", "keep-me")
-                .expect("写入原设备名");
+    fn csv_queries_join_apps_filter_device_and_aggregate() {
+        let db = keyboard_test_db();
+        let app_wx = db
+            .upsert_app("微信", "WeChat.exe", None, "social", "windows")
+            .expect("写入微信");
+        let app_ed = db
+            .upsert_app("Editor", "editor", None, "development", "windows")
+            .expect("写入编辑器");
 
-            let mut bundle = db.export_all().expect("构造导入包");
-            bundle.pet_state = Some(invalid.to_string());
-            bundle
-                .devices
-                .insert("new-device".to_string(), "must-not-import".to_string());
-            bundle
-                .devices
-                .insert("existing".to_string(), "must-not-overwrite".to_string());
+        db.insert_session(NewSession {
+            app_id: app_wx,
+            category_id: "social",
+            start_rfc3339: "2026-12-25T10:00:00+08:00",
+            end_rfc3339: "2026-12-25T10:10:00+08:00",
+            duration: 600,
+            date: "2026-12-25",
+            window_title: Some("群聊"),
+            device: "dev-a",
+        })
+        .expect("写入会话 1");
+        db.insert_session(NewSession {
+            app_id: app_wx,
+            category_id: "social",
+            start_rfc3339: "2026-12-25T10:10:00+08:00",
+            end_rfc3339: "2026-12-25T10:15:00+08:00",
+            duration: 300,
+            date: "2026-12-25",
+            window_title: None,
+            device: "dev-a",
+        })
+        .expect("写入会话 2");
+        db.insert_session(NewSession {
+            app_id: app_ed,
+            category_id: "development",
+            start_rfc3339: "2026-12-24T09:00:00+08:00",
+            end_rfc3339: "2026-12-24T09:15:00+08:00",
+            duration: 900,
+            date: "2026-12-24",
+            window_title: Some("main.rs"),
+            device: "dev-b",
+        })
+        .expect("写入会话 3");
 
-            let error = db
-                .import_data(&bundle)
-                .expect_err(&format!("{invalid} 不应作为桌宠状态导入"));
-            assert!(
-                error.to_string().contains("bundle.pet_state"),
-                "错误应指出非法字段：{error}"
-            );
-            assert_eq!(
-                db.get_setting("pet_state").as_deref(),
-                Some(original_pet_state),
-                "{invalid} 不得覆盖原桌宠状态"
-            );
-            assert_eq!(
-                db.get_setting("device_name:existing").as_deref(),
-                Some("keep-me"),
-                "{invalid} 不得改写既有设备名"
-            );
-            assert_eq!(
-                db.get_setting("device_name:new-device"),
-                None,
-                "{invalid} 不得先写入设备映射再报错"
-            );
-        }
+        // 明细：全量 3 条，按 start_at 倒序（最新在前），并带出 app 名称/分类
+        let all = db.csv_session_rows(None).expect("全量明细");
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].start_at, "2026-12-25T10:10:00+08:00");
+        assert_eq!(all[0].app_name, "微信");
+        assert_eq!(all[0].process_name, "WeChat.exe");
+        assert_eq!(all[0].category_id, "social");
+        assert_eq!(all[0].window_title, None);
+        assert_eq!(all[2].app_name, "Editor");
+
+        // 设备过滤：dev-a 2 条；空字符串等同全部
+        let dev_a = db.csv_session_rows(Some("dev-a")).expect("dev-a 明细");
+        assert_eq!(dev_a.len(), 2);
+        assert!(dev_a.iter().all(|r| r.device == "dev-a"));
+        assert_eq!(
+            db.csv_session_rows(Some("")).expect("空过滤").len(),
+            3,
+            "空字符串必须等同全部设备（与 export_all 语义一致）"
+        );
+
+        // 日汇总：dev-a 的微信两条累加为 900s / 2 次
+        let daily_all = db.csv_daily_rows(None).expect("全量日汇总");
+        assert_eq!(daily_all.len(), 2);
+        let wx = daily_all
+            .iter()
+            .find(|r| r.app_name == "微信" && r.device == "dev-a")
+            .expect("微信日汇总行");
+        assert_eq!(wx.date, "2026-12-25");
+        assert_eq!(wx.total_seconds, 900);
+        assert_eq!(wx.session_count, 2);
+        assert_eq!(wx.category_id, "social");
+
+        let daily_b = db.csv_daily_rows(Some("dev-b")).expect("dev-b 日汇总");
+        assert_eq!(daily_b.len(), 1);
+        assert_eq!(daily_b[0].app_name, "Editor");
+        assert_eq!(daily_b[0].total_seconds, 900);
     }
 
     /// 旧库既没有键盘统计表、sessions 也没有 device 列时，升级必须补全且保留原记录。

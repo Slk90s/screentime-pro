@@ -1,6 +1,7 @@
 # ScreenTime Pro — 发布规范（RELEASE）
 
 <!--
+备份记录：2026-12-25 修改前备份至 bak/v1.2.17-release-20261225/docs/RELEASE.md.bak（操作类型：头部版本声明推进至 v1.2.17 + §7 追加 v1.2.17 行）。
 文档说明（2026-12-01 @v1.2.15 精简）：
   - 本文是**发版操作规范**（版本同步点 / 检查清单 / 发布步骤 / NOTES 模板 / 回滚 / 红线）。
   - 逐版发布细节不在本文维护：对外看 GitHub Releases，本地留底看 `CHANGELOG.md`；
@@ -11,60 +12,22 @@
 
 > 目的：定义 **版本号从哪来、发版前改哪些地方、CI 怎么跑、出问题怎么回滚**。
 > 与 README 区别：README 是用户面（去哪下载、每个版本有什么），本文件是维护者面（怎么发出去）。
-> 最后更新：2026-12-05（**当前版本号 v1.2.16，同步点已就位、tag 待推**：本机无 git/npm，
-> commit + tag + push 需在有 git 的终端执行（§4）；CI 三平台构建 + vue-tsc/vite 由 tag push 触发把关。
-> 上一版 v1.2.15 已于 2026-12-01 发布，tag 落在 `6221ca0`，发版 run `46610855089`
-> （attempt 2 全绿，10 资产 + `latest.json`；attempt 1 因 NSIS 依赖 CDN 618 使 windows 失败）；
-> 再上一版 v1.2.14 发布于 2026-11-30，tag `4ad29a4`。
-> v1.2.16 = 统计口径集中修复（「今日按键」累计值错配 / 24 小时图 UTC 偏移 / 范围窗口统一本地日历 /
-> 趋势边界按瞬间比较）+ 采样循环墙钟跳变检测（合盖休眠不再计入使用）+ Windows 浮窗 ping 黑框修复
-> （含 Linux 两处 proc::hidden 补齐）+ 备份导入事务化 + regex 规则大小写不敏感 +
-> **迁移 v1**（`PRAGMA user_version` 版本化机制上线，DROP 死表 `daily_summaries` 与冗余索引 `idx_apps_proc`，
-> 老库启动自动升级、数据无损）；
-> 当前工作区 IPC **99**（本轮未动命令，净 0）。
-> ✅ **三份 `releaseBody` 已于 2026-12-05 改写为 v1.2.16 口径**（逐字节相同，1612 字节 / 16 行，SHA256 见 §3.1）。
-> ⚠️ 下面「本版内容分两块」那段讲的是 **v1.2.11**（历史留档）；v1.2.16 的完整变更见 §7 表首行与 CHANGELOG。
-> 本版内容分两块，**合一次 CI 出包**（v1.2.11 此前从未发布，远端无该 tag；若先单独发出 1.2.11，
-> 用户装完仍会「截完图就消失」，得再升一次才好）。
->
-> 第一块：**Windows / Linux（AppImage）终于能一键升完；macOS 修掉「辅助功能已授权却报未授权」**。
-> ① **应用内自动升级（新模块 `app_update.rs`）** —— 与 `commands::check_for_update` **并存不替代**：
-> 后者只告知并跳浏览器，前者真的「查 + 下 + ed25519 验签 + 装」。三平台分支互不相同：
-> **Windows** 拉起 NSIS 后**进程立即退出**（upstream `install_inner` 在 `ShellExecuteW` 后直接
-> `process::exit(0)`，`install()` 永不返回 → 前端那条成功 toast 永远走不到，故刻意不写）；
-> **Linux 仅 AppImage** 原地覆盖并重启；**deb / rpm 明确不参与**（走 `pkexec dpkg -i` / `rpm -U`，
-> 每次升级过一次系统授权框，本就该由包管理器接手），用 `bundle_type()` 识别自身包型；
-> **macOS 主动关闭**两个理由：(a) ad-hoc 签名让「升级后授权失效」每次都复发，(b) `latest.json`
-> 缺 macOS 条目时 updater 返 `Err(TargetsNotFound)` 而非「无更新」，会每次启动刷错误日志。
-> ② **「辅助功能已授权却报未授权」（P0）三层** —— 设置页提示条件写反；「重置并重启」只清
-> `ScreenCapture`（`tccutil reset` 的**服务名按服务不同且大小写敏感**）；真因是 **TCC 按进程快照**
-> **× ad-hoc 签名 cdhash 每次 CI 都变**。顺带确认辅助功能**非功能必需**（空闲检测走
-> `CGEventSourceSecondsSinceLastEventType`），未授权不影响计时准确性。
-> ③ **updater 依赖钉 `=2.12.0`** —— 2.13.0+ 要 Rust 1.90 + edition 2024，裸写 `"2"` 会解析到
-> 2.14.x 直接编不过。④ **CI 出 `latest.json`** —— 三个 `tauri-action` 一律 `includeUpdaterJson: false`
-> （`uploadUpdaterJson` **不是真实输入名**，会被静默忽略致三平台互相覆盖），改由独立 `updater-json`
-> job 汇总；`pub_date` 必须**严格 RFC3339**（解析错误变 `DeError` 会中断整个检查）。
-> ⑤ **`.gitignore` 的 `scripts/` 会匹配任意层级**，吞掉 `.github/scripts/` —— 本地正常、CI 才报
-> 文件不存在，已锚定 `/scripts/`；另加 `*.key` / `.tauri/` 保护私钥。
->
-> 第二块（10-29 补入）：**截图链路的两个 P0 + 两个 P1**，来自真机反馈
-> 「第一次截图只有半个屏幕，第二次才是全屏，截完图程序崩溃」。
-> - **P0 截完图进程消失**：下载校验在拉不到 `.sha256` 时 `return true` 放行 + 只看 HTTP 200 不看字节数
->   → 残缺 dylib 被当成功；落盘非原子直写目标路径 → 半截文件被 `is_file()` 认定「已就绪」，
->   **此后每次启动都崩**；`ort::setup_api()` 用内建 `expect`，而 release 是 `panic = "abort"`
->   → `process::abort()`，**无 Err 出口**。修法四层见 §3.4。
-> - **P0 首次截图半屏**：遮罩窗懒创建时 WebView 还在加载 SPA，`emit_to` 即发即弃而监听器未注册
->   → 事件丢弃 → `meta` 恒 null、`vw/vh` 停在 800×600 → 全选半屏、缩放比例错。
->   修法见 §3.4（新增 IPC `take_capture_ready`，**89 = 89** 已对账）。
-> - **P1 锁屏计入时长**：`loginwindow` 等锁屏进程命中即结束会话并跳过本 tick（精确名匹配）。
-> - **P1 分类失败被永久缓存**：改为负缓存 + 10 分钟 TTL。
->
-> ⚠️ **本版 macOS 侧改动仍未经真机目视复验**：需在 Mac 上确认授权提示状态与重置按钮的实际落点，
-> 以及截图遮罩在 Retina 屏上的实际观感。
-> ⚠️ **首次启用前必做**：GitHub Secret `TAURI_SIGNING_PRIVATE_KEY` 未配 → CI 出包时签名步骤失败；
-> 私钥 `~/.tauri/screentime-pro.key` **丢失即全体用户永久收不到更新**。
-> 上一版 v1.2.10：macOS 交互体验专项（浅色反色 / 高度单一源 / 托盘 template 图 / 更新检测三成因 /
-> 权限弹窗 / 材质层泄漏 + 权限中心 + conf 补 x/y），Windows / Linux 零功能改动。
+> 最后更新：2026-12-28（**v1.3.0 发版就绪（2026-12-28 用户下达发布指令）**：版本号已在 §1.1 各同步点更新为 `1.3.0`，
+> `build.yml` 三处 `releaseBody` 已改写为本版文案（18 行 / 1379 字节 / SHA256
+> `74fd5cbf748ae9d7c975d6885993a22b85f02efcf8f3bcff5daa3b8d6a18beb6`，2026-12-28 实测三份逐字节一致）；
+> 待维护者提交 / 打 tag / 推送触发 CI。上一版 v1.2.16 已于 2026-12-05 发布：tag 落在 `e3ed3d5`，
+> 发版 run `47486337872` 全绿，Release 10 资产 + `latest.json`）。
+> v1.3.0 = **P7 全部五个里程碑**（CSV 导出 / 截图椭圆+序号标注 / 窗口标题脱敏 / 使用提醒通知 / 贴图钉住）
+> + **v1.2.17 桌宠下线并入**（未单独发版；删除 `src/pet/`、`pet/` 模块、`pet` / `pet-menu` 两窗口与 16 条 IPC；
+> `primary_button_down` 迁入 `float_window.rs`；备份 DTO 移除 `pet_state`）+ Windows 自启动 debug 守卫与发布版路径自愈
+> + macOS Tooltip 点击钉住后不关闭；DDL 无变更。
+> 当前工作区 IPC **92**（83 → 92：M1 +1、M3 +2、M4 +3、M5 +3；桌宠下线 −16 在 v1.2.17 口径内；实测 92 =
+> commands 56 + screenshot/mod 21 + screenshot/pin 3 + title_mask 2 + reminder 3 + float_window 3 + app_update 3 + float_glass 1）。
+> ⚠️ **发版渠道决定（2026-12-28，用户指令）**：**仅发布 GitHub，Gitee 自本版起停更**（不再补发历史版本、
+> 不再手工上传 latest.json；§3.3 的 Gitee 手工步骤仅作历史留档）。`app_update.rs` 的 Gitee 回落检测通道
+> 保留（旧版客户端兼容），但永远只会拿到 ≤v1.2.16 的旧版本信息。
+> 更早版本的发布细节见 §7 与 `CHANGELOG.md`（本地留底）。
+
 ---
 
 ## 1. 版本号的唯一真实来源
@@ -104,7 +67,7 @@ grep -n 'badge/version' README.md
 
 ### 1.2 ⚠️ `src-tauri/Cargo.toml` 的 `version` **不在**同步范围内
 
-当前 `Cargo.toml` 是 `version = "0.1.0"`，与 `tauri.conf.json` 的 `1.2.16` 长期脱节。
+当前 `Cargo.toml` 是 `version = "0.1.0"`，与 `tauri.conf.json` 的 `1.2.17` 长期脱节。
 **这是已知且无害的**：Tauri 2 的打包版本、DMG/NSIS 文件名、Git tag 全部取自
 `tauri.conf.json`，Cargo 版本号不参与。
 
@@ -149,9 +112,9 @@ grep -n 'badge/version' README.md
 `.github/workflows/build.yml` 中三个 job（windows / linux / macos）**各写了一份**
 `releaseBody`，内容是**硬编码的字符串**，不会自动跟着版本变。
 
-**当前仓库的三份 `releaseBody` 已是 v1.2.16 的文案**（v0.7.6 起每版发版时同步改写），
-与 `tauri.conf.json` 的 `1.2.16` **已对齐**。三份**逐字节相同**（实测各 **1612 字节 / 16 行**，
-SHA256 `b50c6378df5779083da0d6cad498ea40da5168317a6e2637db5fa9e5f4c82e11`，2026-12-05 实测）。
+**当前仓库的三份 `releaseBody` 已于 2026-12-28 改写为 v1.3.0 文案**（三份逐字节一致：
+**18 行 / 1379 字节**，SHA256 `74fd5cbf748ae9d7c975d6885993a22b85f02efcf8f3bcff5daa3b8d6a18beb6`，2026-12-28 实测；
+v1.3.0 打 tag 后此段即为该版留档）。
 校验三份一致性可用「缩进块扫描」而非正则：
 取 `releaseBody: |` 的基准缩进，正文缩进为基准 +2，遇到首个非空且缩进 ≤ 基准的行即视为块结束。
 （历史上用正则 `releaseBody: \|\n(.*?)(?=\n      - name:)` 抽取，会吞掉后续兄弟键，
@@ -241,9 +204,10 @@ vue-tsc/vite 由 CI 把关，IPC 与数据格式不变）→ 一句实机边界�
 `latest.json` 因此只含两个平台键：`windows-x86_64-nsis`、`linux-x86_64-appimage`
 （Linux job 若同时产出 deb/rpm，脚本按 glob 精确匹配裸 `*_amd64.AppImage`，签名取同路径 `.AppImage.sig`）。
 
-**Gitee 侧手工步骤**：`plugins.updater.endpoints` 配了 GitHub 与 Gitee 两个地址，但 CI 只上传
-GitHub。Gitee 的 `latest` Release 需**手工上传同名 `latest.json`**，否则 Gitee 渠道的客户端
-会在第一个 endpoint 失败后回落到一个 404 地址。
+**Gitee 侧（2026-12-28 起停更）**：用户指令「只发 GitHub，Gitee 后续不需要发了」——自 v1.3.0 起**不再**
+向 Gitee 发布任何版本 / `latest.json`。`plugins.updater.endpoints` 里的 Gitee 地址与 `app_update.rs`
+回落通道暂保留（旧版客户端兼容），但其数据只会停留在 v1.2.16 及以前；未来若确认无旧版用户可一并移除。
+GitHub 渠道的客户端不受影响（第一个 endpoint 即 GitHub）。
 
 **发版后验收**（v1.2.11 起每版都做）：
 ```bash
@@ -388,6 +352,7 @@ curl -s -H "Authorization: token $TOKEN" \
   | python -c "import sys,json;d=json.load(sys.stdin);print(d['target_commitish']);[print(a['name'],a['size']) for a in d['assets']]"
 
 # ⑥ Gitee 侧同法重建：先删 Release 再删 tag → 重推 tag → 重建 Release → 重传资产
+#    （⚠️ 2026-12-28 起 Gitee 停更，此步仅适用于历史版本回溯，新版本不再执行）
 ```
 
 - ✅ **只重推 tag 而不删 Release 是可行的**（v0.9.0 重切实测）：Release 已存在时，CI 的
@@ -516,7 +481,9 @@ echo "   git push origin main && git push origin v$NEW"
 
 | 版本 | 发布时间 | 状态 | 一句话说明 |
 |------|----------|------|-----------|
-| **v1.2.16** | 2026-12-05 | 🚧 待推 tag | 修复：今日按键口径 / 24h 图 UTC 偏移 / 跨时区窗口 / 趋势边界 / 合盖休眠计入 / 浮窗 ping 黑框；收口：导入事务 + regex 大小写 + 迁移 v1 清死表 |
+| **v1.3.0** | 2026-12-28（发版就绪，待 tag） | 🚧 待发布（版本号 / releaseBody / 文档全部同步；仅发 GitHub，Gitee 停更） | 新增：CSV 导出 / 截图椭圆+序号标注 / 贴图钉住 / 窗口标题脱敏 / 使用提醒通知；移除：桌宠（v1.2.17 内容并入，未单独发版） |
+| **v1.2.17** | 已并入 v1.3.0 发布（未单独发版） | 📦 并入 v1.3.0 | 移除：桌宠功能整体下线；修复：Windows 自启路径污染 / macOS Tooltip 点击不关闭 |
+| **v1.2.16** | 2026-12-05 | ✅ **已发布**（tag `e3ed3d5`，run `47486337872`，10 资产 + `latest.json`） | 修复：今日按键口径 / 24h 图 UTC 偏移 / 跨时区窗口 / 趋势边界 / 合盖休眠计入 / 浮窗 ping 黑框；收口：导入事务 + regex 大小写 + 迁移 v1 清死表 |
 | **v1.2.15** | 2026-12-01 | ✅ 已发布 | 修复：macOS 输入监听权限链路 + 键盘柱图去每秒重绘；新增：热力图实时闪烁与按天选期 + 截图卡文案收进 Tooltip |
 | **v1.2.14** | 2026-11-30 | ✅ 已发布 | 新增：键盘输入统计 + 趋势按周/月选期 + 分类规则迁入设置 + 玻璃去灰与文案收进 Tooltip |
 | **v1.2.13** | 2026-11-09 | ✅ 已发布 | 新增：桌宠状态 SQLite + 多盘 + 全屏多显示器 + 拖拽/截图/设置稳定性与工程清零 |

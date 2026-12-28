@@ -15,6 +15,11 @@
     高 DPI（125%/Retina）下标注与文字不会偏移或发虚。
 
   修改历史：
+    - 2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住（口径①）：工具栏「钉在桌面」按钮 → `createPin(合成图, 选区逻辑坐标)`；
+      不写历史 / 不写剪贴板，成功后复用 `screenshot_cancel` 收尾本会话（清帧 + 收遮罩 + 恢复自家窗）。
+    - 2026-12-25 @v1.3.0: 新增 - P7-A1 标注增强：椭圆（复用矩形的拖拽创建 / 8 手柄缩放 / 移动 / 撤销语义）+
+      序号（单击落点按当前序号数 +1，整枚拖动，徽标半径随位数自适应，数字按底色亮度自动取黑/白）；
+      工具栏新增「椭圆」「序号」两枚按钮，样式条对序号工具复用字号档位；纯前端 0 IPC。
     - 2026-11-02 @v1.2.12: 修复 - 提交失败保留现场；图片 decode 与 OCR 增加会话/选区守卫，旧结果不得覆盖新状态。
     - 2026-09-16 @v0.8.0: 初始创建 - 透明遮罩 / 框选 / 尺寸 / 圆角 / 阴影 / 工具栏
     - 2026-09-16 @v0.8.0: 重写 - 改冻结帧编辑器；标注（矩形/箭头/画笔/马赛克/模糊/文字）+ 撤销；
@@ -96,7 +101,8 @@
           @click="color = c"
         ></button>
         <span class="tb-sep"></span>
-        <template v-if="tool === 'text'">
+        <!-- v1.3.0（P7-A1）：序号工具复用文字字号档位（作为徽标字号 size） -->
+        <template v-if="tool === 'text' || tool === 'number'">
           <button
             v-for="s in TEXT_SIZES"
             :key="s"
@@ -136,6 +142,10 @@
       <button class="tb" :class="{ on: tool === 'rect' }" :title="t('shot.toolRect')" @click="pick('rect')">
         <svg viewBox="0 0 20 20" width="18" height="18"><rect x="3.5" y="4.5" width="13" height="11" rx="1.5" /></svg>
       </button>
+      <!-- v1.3.0（P7-A1）：椭圆标注 -->
+      <button class="tb" :class="{ on: tool === 'ellipse' }" :title="t('shot.toolEllipse')" @click="pick('ellipse')">
+        <svg viewBox="0 0 20 20" width="18" height="18"><ellipse cx="10" cy="10" rx="7.2" ry="5.2" /></svg>
+      </button>
       <button class="tb" :class="{ on: tool === 'arrow' }" :title="t('shot.toolArrow')" @click="pick('arrow')">
         <svg viewBox="0 0 20 20" width="18" height="18"><path d="M4 16L16 4M16 4h-6M16 4v6" /></svg>
       </button>
@@ -147,6 +157,13 @@
       </button>
       <button class="tb" :class="{ on: tool === 'text' }" :title="t('shot.toolText')" @click="pick('text')">
         <svg viewBox="0 0 20 20" width="18" height="18"><path d="M4 5h12M10 5v11" /></svg>
+      </button>
+      <!-- v1.3.0（P7-A1）：序号标注（单击落点自动编号） -->
+      <button class="tb" :class="{ on: tool === 'number' }" :title="t('shot.toolNumber')" @click="pick('number')">
+        <svg viewBox="0 0 20 20" width="18" height="18">
+          <circle cx="10" cy="10" r="6.6" />
+          <path d="M10 6.6v6.8M8.4 8.1L10 6.6" />
+        </svg>
       </button>
       <!-- v1.0.0 的「滑动截长图」按钮已随长图模式整体移除（v1.1.1，2026-10-17） -->
       <button
@@ -181,6 +198,18 @@
       </button>
       <button class="tb" :title="t('shot.copy')" :disabled="selTooSmall || committing" @click="commit(true, false)">
         <svg viewBox="0 0 20 20" width="18" height="18"><rect x="7.5" y="7.5" width="9" height="9" rx="1.5" /><path d="M12.5 4.5h-8v9" /></svg>
+      </button>
+      <!-- v1.3.0（P7-A2）：钉在桌面（不写历史 / 不写剪贴板，只留一张置顶贴图） -->
+      <button
+        class="tb"
+        :title="t('shot.pinToScreen')"
+        :disabled="selTooSmall || committing || pinning"
+        @click="pinToScreen"
+      >
+        <svg viewBox="0 0 20 20" width="18" height="18">
+          <path d="M12.5 4l4 4-2.4.7-2.5 2.5.7 3-1 1-2.6-2.6-4.2 4.2" />
+          <path d="M9.9 11.6L7.2 8.9l1-1 3-.7" />
+        </svg>
       </button>
       <button class="tb tb--cancel" :title="t('shot.cancel')" @click="cancel">
         <svg viewBox="0 0 20 20" width="18" height="18"><path d="M6 6l8 8M14 6l-8 8" /></svg>
@@ -269,15 +298,20 @@ interface Box {
   h: number;
 }
 
-/** 标注操作（坐标一律是「窗口内 CSS 像素」，导出时再按 k 放大） */
+/**
+ * 标注操作（坐标一律是「窗口内 CSS 像素」，导出时再按 k 放大）。
+ * v1.3.0（P7-A1）：`rect` 联合 `ellipse`（同构：拖拽创建 / 移动 / 撤销复用）；
+ * 新增 `number`（x/y 为徽标圆心，`n` 为编号，`size` 为数字字号）。
+ */
 type Op =
-  | { k: "rect"; x: number; y: number; w: number; h: number; color: string; width: number }
+  | { k: "rect" | "ellipse"; x: number; y: number; w: number; h: number; color: string; width: number }
   | { k: "arrow"; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
   | { k: "pen"; pts: number[][]; color: string; width: number }
   | { k: "mosaic"; x: number; y: number; w: number; h: number; block: number }
-  | { k: "text"; x: number; y: number; text: string; size: number; color: string };
+  | { k: "text"; x: number; y: number; text: string; size: number; color: string }
+  | { k: "number"; x: number; y: number; n: number; color: string; size: number };
 
-type Tool = "none" | "rect" | "arrow" | "pen" | "mosaic" | "text";
+type Tool = "none" | "rect" | "ellipse" | "arrow" | "pen" | "mosaic" | "text" | "number";
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 type Drag =
@@ -286,6 +320,7 @@ type Drag =
   | { kind: "resize"; handle: Handle; sx: number; sy: number; from: Box }
   | { kind: "draw"; sx: number; sy: number; op: Op }
   | { kind: "text-move"; index: number; sx: number; sy: number; from: Op }
+  | { kind: "number-move"; index: number; sx: number; sy: number; from: Op }
   | null;
 
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -572,15 +607,59 @@ function roundRectPath(g: CanvasRenderingContext2D, x: number, y: number, w: num
  * @param s    CSS 像素 → 目标画布像素的比例
  * @param offX/offY  目标画布坐标偏移（预览为 0；导出时把选区左上角搬到留白之后）
  */
+/** 文字 / 序号共用的字体栈（与文字标注同栈，保证测量与绘制一致） */
+const SHOT_FONT_STACK = '-apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
+
+/**
+ * v1.3.0（P7-A1）：序号徽标半径（CSS 像素）。绘制与命中检测共用同一函数。
+ * 单数字取 `size * 0.75`；两位数及以上按实测文本宽度加宽，避免 10、100 溢出圆外。
+ * ⚠️ 会改写 `g.font`（按 `op.size` 原始尺度测量），调用方随后需自行重设缩放后的字体。
+ */
+function numberRadius(g: CanvasRenderingContext2D, op: Extract<Op, { k: "number" }>): number {
+  g.font = `700 ${op.size}px ${SHOT_FONT_STACK}`;
+  const tw = g.measureText(String(op.n)).width;
+  return Math.max(op.size * 0.75, tw / 2 + op.size * 0.28);
+}
+
+/**
+ * v1.3.0（P7-A1）：序号数字颜色 —— 按徽标底色的 WCAG 相对亮度在深 / 浅之间二选一，
+ * 保证现有 6 个取色上都可读（阈值 0.22 时 #2f6bff 仍取白字、#f59e0b / #22c55e 取深字）。
+ */
+function numberTextColor(bg: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(bg.trim());
+  if (!m) return "#ffffff";
+  const n = parseInt(m[1], 16);
+  const linear = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const lum =
+    0.2126 * linear((n >> 16) & 255) +
+    0.7152 * linear((n >> 8) & 255) +
+    0.0722 * linear(n & 255);
+  return lum > 0.22 ? "#111827" : "#ffffff";
+}
+
 function paintOps(g: CanvasRenderingContext2D, s: number, offX: number, offY: number, list: Op[]) {
   g.lineJoin = "round";
   g.lineCap = "round";
   for (const op of list) {
     switch (op.k) {
-      case "rect": {
+      case "rect":
+      case "ellipse": {
         g.strokeStyle = op.color;
         g.lineWidth = op.width * s;
-        g.strokeRect(op.x * s + offX, op.y * s + offY, op.w * s, op.h * s);
+        if (op.k === "rect") {
+          g.strokeRect(op.x * s + offX, op.y * s + offY, op.w * s, op.h * s);
+        } else {
+          // v1.3.0（P7-A1）：椭圆以内接矩形 (x,y,w,h) 描述，与矩形共用拖拽 / 移动 / 撤销
+          const rx = (op.w * s) / 2;
+          const ry = (op.h * s) / 2;
+          if (rx <= 0 || ry <= 0) break;
+          g.beginPath();
+          g.ellipse(op.x * s + offX + rx, op.y * s + offY + ry, rx, ry, 0, 0, Math.PI * 2);
+          g.stroke();
+        }
         break;
       }
       case "arrow": {
@@ -651,6 +730,25 @@ function paintOps(g: CanvasRenderingContext2D, s: number, offX: number, offY: nu
         g.fillStyle = op.color;
         g.textBaseline = "top";
         g.fillText(op.text, op.x * s + offX, op.y * s + offY);
+        break;
+      }
+      case "number": {
+        // v1.3.0（P7-A1）：序号徽标 —— 实心圆 + 居中数字，随 s 等比缩放（预览 / 导出同源）
+        g.save();
+        const cx = op.x * s + offX;
+        const cy = op.y * s + offY;
+        const r = Math.max(1, numberRadius(g, op) * s);
+        g.fillStyle = op.color;
+        g.beginPath();
+        g.arc(cx, cy, r, 0, Math.PI * 2);
+        g.fill();
+        g.fillStyle = numberTextColor(op.color);
+        g.font = `700 ${Math.max(1, op.size * s)}px ${SHOT_FONT_STACK}`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        // middle 基线把数字排在圆心略偏下，上提 0.05em 做视觉居中
+        g.fillText(String(op.n), cx, cy - op.size * s * 0.05);
+        g.restore();
         break;
       }
     }
@@ -762,6 +860,23 @@ function hitTextOp(p: { x: number; y: number }): number {
   return -1;
 }
 
+/**
+ * v1.3.0（P7-A1）：序号徽标命中检测（倒序取最上层）。
+ * 圆形命中：半径与绘制同源（`numberRadius`）+ 2px 点击容差；返回 ops 下标，未命中 -1。
+ */
+function hitNumberOp(p: { x: number; y: number }): number {
+  const g = annoEl.value?.getContext("2d");
+  for (let i = ops.value.length - 1; i >= 0; i--) {
+    const op = ops.value[i];
+    if (op.k !== "number") continue;
+    const r = (g ? numberRadius(g, op) : op.size * 0.75) + 2;
+    const dx = p.x - op.x;
+    const dy = p.y - op.y;
+    if (dx * dx + dy * dy <= r * r) return i;
+  }
+  return -1;
+}
+
 function onDown(e: PointerEvent) {
   if (e.button !== 0) return;
   const p = localPoint(e);
@@ -795,6 +910,32 @@ function onDown(e: PointerEvent) {
     return;
   }
 
+  if (tool.value === "number") {
+    // v1.3.0（P7-A1）：先命中已落下的序号 = 整枚拖动；未命中才落新序号
+    if (!inBox(p)) return;
+    const hit = hitNumberOp(p);
+    if (hit >= 0) {
+      const op = ops.value[hit];
+      if (op.k === "number") {
+        drag = { kind: "number-move", index: hit, sx: p.x, sy: p.y, from: { ...op } };
+        return;
+      }
+    }
+    if (ops.value.length >= MAX_OPS) return;
+    // n = 当前序号型 op 数 + 1：撤销直接裁掉最后一条 op，编号自动回退，不另存计数器
+    const n = ops.value.reduce((acc, o) => acc + (o.k === "number" ? 1 : 0), 0) + 1;
+    const placed: Op = {
+      k: "number",
+      x: clamp(p.x, 0, cw.value),
+      y: clamp(p.y, 0, ch.value),
+      n,
+      color: color.value,
+      size: textSize.value,
+    };
+    ops.value = [...ops.value, placed];
+    return;
+  }
+
   if (tool.value !== "none") {
     if (!inBox(p)) return;
     const op = beginOp(tool.value, p);
@@ -816,6 +957,8 @@ function beginOp(toolName: Tool, p: { x: number; y: number }): Op | null {
   switch (toolName) {
     case "rect":
       return { k: "rect", x: p.x, y: p.y, w: 0, h: 0, color: color.value, width: strokeWidth.value };
+    case "ellipse":
+      return { k: "ellipse", x: p.x, y: p.y, w: 0, h: 0, color: color.value, width: strokeWidth.value };
     case "arrow":
       return { k: "arrow", x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: color.value, width: strokeWidth.value };
     case "pen":
@@ -856,6 +999,17 @@ function onMove(e: PointerEvent) {
     ops.value = list;
     return;
   }
+  if (drag.kind === "number-move") {
+    // v1.3.0（P7-A1）：拖动已落下的序号（整枚移动，原位替换保持 z 序与撤销语义）
+    const op = drag.from;
+    if (op.k !== "number") return;
+    const nx = clamp(op.x + (p.x - drag.sx), 0, cw.value);
+    const ny = clamp(op.y + (p.y - drag.sy), 0, ch.value);
+    const list = [...ops.value];
+    list[drag.index] = { ...op, x: nx, y: ny };
+    ops.value = list;
+    return;
+  }
   if (drag.kind === "move") {
     const nx = clamp(drag.from.x + (p.x - drag.sx), 0, Math.max(0, cw.value - drag.from.w));
     const ny = clamp(drag.from.y + (p.y - drag.sy), 0, Math.max(0, ch.value - drag.from.h));
@@ -868,7 +1022,7 @@ function onMove(e: PointerEvent) {
   }
   // 绘制中
   const op = drag.op;
-  if (op.k === "rect" || op.k === "mosaic") {
+  if (op.k === "rect" || op.k === "ellipse" || op.k === "mosaic") {
     op.x = Math.min(drag.sx, p.x);
     op.y = Math.min(drag.sy, p.y);
     op.w = Math.abs(p.x - drag.sx);
@@ -903,7 +1057,7 @@ function onUp() {
     draft.value = null;
     if (!op) return;
     const ok =
-      (op.k === "rect" || op.k === "mosaic") && op.w >= 3 && op.h >= 3
+      (op.k === "rect" || op.k === "ellipse" || op.k === "mosaic") && op.w >= 3 && op.h >= 3
         ? true
         : op.k === "arrow"
           ? Math.abs(op.x2 - op.x1) >= 3 || Math.abs(op.y2 - op.y1) >= 3
@@ -1130,10 +1284,12 @@ async function cancel() {
 }
 
 const committing = ref(false);
+// v1.3.0（P7-A2）：贴图钉住单飞标记（与提交互斥，避免并发副作用）
+const pinning = ref(false);
 const commitError = ref("");
 
 async function commit(copy: boolean, save: boolean) {
-  if (committing.value) return;
+  if (committing.value || pinning.value) return;
   const currentMeta = meta.value;
   const myGen = sessionGeneration;
   if (!currentMeta || !base) {
@@ -1161,6 +1317,45 @@ async function commit(copy: boolean, save: boolean) {
 
   // 在途期间可能已取消或开启新截图：旧提交不得结束或重置新会话。
   // 原生 hide 由 Rust 在会话锁内完成，避免此处迟到的直接窗口调用误隐藏新一轮。
+  if (!isCurrent()) return;
+  endSession();
+  reset();
+}
+
+/**
+ * v1.3.0（P7-A2）：把当前选区（含标注 / 圆角）钉在桌面上。
+ * 不写历史、不写剪贴板；Rust 建 `pin-*` 置顶小窗后，复用既有 `screenshot.cancel` 收尾本会话
+ * （清活动帧 / 待取载荷 / 恢复 float / 隐藏遮罩），与正常取消同一套清理路径。
+ */
+async function pinToScreen(): Promise<void> {
+  if (pinning.value || committing.value) return;
+  const currentMeta = meta.value;
+  const myGen = sessionGeneration;
+  const b = box.value;
+  if (!currentMeta || !base) {
+    commitError.value = t("shot.commitNotReady");
+    return;
+  }
+  const png = compose();
+  if (!b || !png) {
+    commitError.value = t("shot.commitInvalidSelection");
+    return;
+  }
+  const isCurrent = () => myGen === sessionGeneration && meta.value === currentMeta;
+  pinning.value = true;
+  commitError.value = "";
+  try {
+    // 选区逻辑坐标（相对遮罩窗）交给 Rust 换算屏幕坐标；屏外自动回落主屏右上角
+    await screenshot.createPin(png, b.x, b.y, b.w, b.h);
+    // 复用取消命令收尾：清帧 / 清 pending / 恢复自家窗 / 收遮罩（不写历史、不写剪贴板）
+    await screenshot.cancel(currentMeta.seq);
+  } catch (err) {
+    // 失败保留选区与标注；过期请求的错误也不得污染新一轮会话
+    if (isCurrent()) commitError.value = err instanceof Error ? err.message : String(err);
+    return;
+  } finally {
+    if (isCurrent()) pinning.value = false;
+  }
   if (!isCurrent()) return;
   endSession();
   reset();

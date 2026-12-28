@@ -15,6 +15,8 @@
  *   - 2026-10-17 @v1.1.1: 废弃 - 移除长图四件套（longStart / longCapture /
  *     longFinish / longCancel）与 `LongShotInfo`。遮罩窗是置顶窗，用户无法
  *     滚动它下方的目标页面，功能在现有遮罩窗架构内不可达。
+ *   - 2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住（口径①）：createPin / takePinReady / closePin
+ *     三条 IPC 封装（不写历史、不落库、不写剪贴板）。
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -24,6 +26,7 @@ import type {
   CaptureReadyPayload,
   OcrEngineInfo,
   OcrOut,
+  PinPayload,
   ScreenshotConfig,
   ScreenshotOut,
   ScreenshotResult,
@@ -196,4 +199,32 @@ export const screenshot = {
   /** 打开「系统设置 → 隐私与安全性 → 屏幕录制」面板 */
   openPermissionSettings: (): Promise<void> =>
     invoke<void>("screenshot_open_permission_settings"),
+
+  // ===== v1.3.0（P7-A2）：贴图钉住（口径① 钉住桌面）=====
+
+  /**
+   * 创建贴图窗口：传入合成好的 PNG（data URL）与选区在遮罩窗内的逻辑坐标 / 尺寸。
+   * Rust 负责换算屏幕坐标（屏外回落主屏右上角）、建 `pin-*` 无边框置顶窗。
+   * 贴图不写历史、不落库、不写剪贴板。
+   */
+  createPin: (
+    pngBase64: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<string> =>
+    isTauri
+      ? invoke<string>("create_pin_window", { pngBase64, x, y, width, height })
+      : Promise.resolve().then(
+          () => mock("create_pin_window", { pngBase64, x, y, width, height }) as string,
+        ),
+
+  /** 一次性取走贴图载荷（贴图窗 onMounted 主动拉取，消除 pin-ready 事件竞态） */
+  takePinReady: (pinId: string): Promise<PinPayload | null> =>
+    isTauri ? invoke<PinPayload | null>("take_pin_ready", { pinId }) : Promise.resolve(null),
+
+  /** 关闭指定贴图（仅接受 pin- 前缀 label；返回是否实际处理） */
+  closePin: (pinId: string): Promise<boolean> =>
+    isTauri ? invoke<boolean>("close_pin_window", { pinId }) : Promise.resolve(true),
 };

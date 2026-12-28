@@ -51,6 +51,26 @@
 //!     删除 stop_tracking / is_tracking / screenshot_restart_app 三个无消费者命令；当前工作区 IPC 91。
 //!   - 2026-10-30 @v1.2.12: 新增 - `pet/drag.rs` 三平台统一 Rust 拖拽循环与
 //!     `window_bounds.rs` 公共离屏判定；IPC 实测 91。
+//!   - 2026-12-24 @v1.2.17: 移除 - 桌宠功能整体下线（用户反馈不实用）：删除 `pet/` 模块、
+//!     `pet` / `pet-menu` 两个窗口与 16 条桌宠 IPC、过载升温监视线程、全屏事件广播。
+//!     原 17 条桌宠 IPC 中的 `primary_button_down`（悬浮条拖拽松手检测）改由
+//!     `float_window.rs` 承接保留。IPC 实测 99 → 83。
+//!   - 2026-12-28 @v1.3.0: 修复 - 审查 G1/G2：`on_window_event` 的关闭拦截改为仅
+//!     main / float / capture（pin-* 贴图窗走真实销毁，`Destroyed` 时同步清理
+//!     `PinState`），修复贴图「关闭只隐藏」导致的 webview 无限累积；移除
+//!     `tauri-plugin-notification` 插件注册（通知改 `notify-rust` 直发，见 reminder.rs）。
+//!   - 2026-12-28 @v1.3.0: 新增 - P7-M5 贴图钉住（口径①）：
+//!     `AppState` 增 `pin: screenshot::pin::PinState`；`generate_handler!` 注册
+//!     `create_pin_window` / `take_pin_ready` / `close_pin_window`；新能力集
+//!     `capabilities/pin.json`（`windows: ["pin-*"]`，不放宽主窗口能力）。IPC 实测 89 → 92。
+//!   - 2026-12-28 @v1.3.0: 新增 - P7-M4 使用提醒通知：
+//!     `mod reminder;`、注册 `tauri-plugin-notification = "=2.4.0"`（Rust 侧 `NotificationExt` 发送，
+//!     不引前端 JS 包）、`AppState` 增 `reminder_config` / `reminder_runtime` / `app_handle`、
+//!     启动时加载提醒配置与运行态、`generate_handler!` 注册 3 条命令。IPC 实测 86 → 89。
+//!   - 2026-12-26 @v1.3.0: 新增 - P7-M3 窗口标题脱敏（不重写历史）：
+//!     `mod title_mask;`、`AppState.title_mask: RwLock<TitleMaskConfig>`（启动时从 settings 加载，
+//!     缺省关闭）、`generate_handler!` 注册 `title_mask_get_config` / `title_mask_set_config`。
+//!     IPC 实测 84 → 86。
 //!
 
 mod categorizer;
@@ -66,17 +86,20 @@ mod input;
 mod float_glass;
 mod float_window;
 mod logging;
-mod pet;
+// v1.3.0（P7-C）：使用提醒通知（每日总时长 / 单应用每日上限 / 连续使用休息）
+mod reminder;
 mod system_load;
+// v1.3.0（P7-B）：窗口标题脱敏规则（仅作用于新落库 / 实时返回 / 导入，不改写历史）
+mod title_mask;
 mod tracker;
 // v0.8.0（2026-09-16）：屏幕截图（快捷键 → 遮罩框选 → 剪贴板/归档）
 mod screenshot;
 // v0.7.7：隐藏控制台窗口地创建子进程（修复 Windows 首次启动 reg 命令框闪烁）
 mod proc;
-// v1.2.12（2026-10-29）：「恢复位置还在不在可见区」的公共判定，float 与 pet 共用（整改 1.3）
+// v1.2.12（2026-10-29）：「恢复位置还在不在可见区」的公共判定，float 的位置恢复在用（整改 1.3）
 mod window_bounds;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use classifier::Rule;
 use db::AppDb;
@@ -108,6 +131,16 @@ pub struct AppState {
     pub network_status: system_load::network_status::NetworkStatusSampler,
     pub keyboard_input: input::KeyboardInputManager,
     pub status_bar_config: Mutex<commands::StatusBarConfig>,
+    /// v1.3.0（P7-B）：窗口标题脱敏配置缓存（写库 / 实时返回 / 导入三个出口都读它）
+    pub title_mask: RwLock<title_mask::TitleMaskConfig>,
+    /// v1.3.0（P7-C）：使用提醒配置缓存（采样循环与命令层共用）
+    pub reminder_config: RwLock<reminder::ReminderConfig>,
+    /// v1.3.0（P7-C）：使用提醒运行态（当日已触发集合 / 连续计时；变化时持久化到 settings）
+    pub reminder_runtime: Mutex<reminder::ReminderRuntime>,
+    /// v1.3.0（P7-C）：AppHandle 全局句柄（采样循环触发提醒时需要 emit / 发系统通知；setup 时注入）
+    pub app_handle: std::sync::OnceLock<tauri::AppHandle>,
+    /// v1.3.0（P7-A2）：贴图钉住运行态（id 分配 / 载荷表 / 上限淘汰顺序）
+    pub pin: screenshot::pin::PinState,
 }
 
 /// v0.7.6（2026-09-10）：托盘快捷开关菜单项句柄（setup 构建 tray 菜单后 manage）。
@@ -290,6 +323,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        // v1.3.0 修复（审查 G2）：系统通知改 notify-rust 直发（见 reminder.rs），
+        // tauri-plugin-notification 的 show() 吞投递结果，此处不再注册该插件。
         // v1.2.11：应用内升级。pubkey / endpoints 走 tauri.conf.json 的 plugins.updater，
         // 这里只做默认初始化 —— 不覆盖配置，配置文件是唯一真源。
         //
@@ -402,8 +437,29 @@ pub fn run() {
                 }
             };
             if db.get_setting("autostart").is_none() {
-                let _ = app.autolaunch().enable();
-                let _ = db.set_setting("autostart", "true");
+                // v1.2.17：debug 构建不写自启动（与 set_autostart 的守卫一致）——
+                // dev 会话注册 target\debug 路径会让开机弹控制台 + 127.0.0.1 devUrl 错误页。
+                if !cfg!(debug_assertions) {
+                    let _ = app.autolaunch().enable();
+                    let _ = db.set_setting("autostart", "true");
+                }
+            }
+            // v1.2.17：自启动注册自愈（仅 Windows 发布版）。用户偏好为开启、但 HKCU Run
+            // 里的注册路径不是当前 exe（如 dev 会话留下的 debug 路径）时，重写为当前 exe。
+            // ⚠️ 必须带 `!cfg!(debug_assertions)`：dev 与正式版共用同一 identifier → 同一
+            // app data 目录，DB 里的 `autostart=true` 会带过来；此时 Run 指向正式版 exe，
+            // 若不拦，dev 启动反而把它改写成 target\debug 路径 —— 正好复现要修的黑框问题。
+            #[cfg(windows)]
+            if !cfg!(debug_assertions)
+                && db.get_setting("autostart").as_deref() == Some("true")
+                && !commands::autostart_entry_matches_current_exe()
+            {
+                tracing::warn!("自启动注册指向非当前程序（疑似 dev 构建残留），重写 HKCU Run 条目");
+                let mgr = app.autolaunch();
+                let _ = mgr.disable();
+                if let Err(e) = mgr.enable() {
+                    tracing::warn!("自启动条目重写失败: {e}");
+                }
             }
             let rules = db.load_rules().unwrap_or_default();
             let idle_threshold = db
@@ -426,6 +482,11 @@ pub fn run() {
             network_status.set_public_ip_enabled(
                 db.get_setting("network_public_ip_enabled").as_deref() == Some("true"),
             );
+            // v1.3.0（P7-B）：标题脱敏配置在包 Arc 之前读一次；缺键 → 默认关闭
+            let title_mask_config = title_mask::TitleMaskConfig::load(&db);
+            // v1.3.0（P7-C）：使用提醒配置与运行态同样在包 Arc 之前读一次；缺键 → 默认关闭
+            let reminder_config = reminder::ReminderConfig::load(&db);
+            let reminder_runtime = reminder::ReminderRuntime::load(&db);
             let db = Arc::new(db);
             let keyboard_input =
                 input::KeyboardInputManager::new(Arc::clone(&db), device_id.clone());
@@ -449,15 +510,18 @@ pub fn run() {
                 network_status,
                 keyboard_input,
                 status_bar_config: Mutex::new(status_bar_config),
+                title_mask: RwLock::new(title_mask_config),
+                reminder_config: RwLock::new(reminder_config),
+                reminder_runtime: Mutex::new(reminder_runtime),
+                app_handle: std::sync::OnceLock::new(),
+                // v1.3.0（P7-A2）：贴图钉住运行态（空表；贴图不落库、不写历史）
+                pin: screenshot::pin::PinState::new(),
             });
             app.manage(app_state.clone());
-            // ===== v0.8.0（2026-09-16）：截图 + 桌宠命中状态 =====
+            // ===== v0.8.0（2026-09-16）：截图状态 =====
             // 截图配置从 settings 表读（首启即默认值：快捷键 CmdOrCtrl+Shift+A、确认即复制剪贴板）
             let screenshot_cfg = screenshot::ScreenshotConfig::load(&app_state.db);
             app.manage(screenshot::ScreenshotState::new(screenshot_cfg.clone()));
-            app.manage(pet::PetHitState::default());
-            // v1.2.12（批次 2）：Rust 侧拖拽循环的会话状态（grab 偏移 / 会话号 / 最后落点）
-            app.manage(pet::PetDragState::default());
             // 注册截图全局快捷键。失败不致命：可能被系统/其他软件占用，
             // 用户仍可用托盘菜单「截图」或设置页按钮触发（此处只记日志；
             // 用户在设置页改键时由 screenshot_set_config 把失败原因带回 UI）。
@@ -487,8 +551,6 @@ pub fn run() {
             // （唯一的 emit 点随本函数删除）。前端 App.vue 仍保留了监听以防旧版
             // 后端，但正常路径下不会再触发；启动首屏的权限说明由
             // `tracker.checkPermissions()`（横幅）承担。
-            // 桌宠「按身体 alpha 命中」穿透轮询线程（修透明区点击死区）
-            pet::hit_mask::spawn_watcher(app.handle().clone());
             app.manage(LogGuardHolder(log_guard.unwrap_or_default()));
             #[cfg(target_os = "macos")]
             {
@@ -499,6 +561,9 @@ pub fn run() {
                     ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
                 }
             }
+            // v1.3.0（P7-C）：采样循环触发使用提醒时需要 AppHandle（emit_to / 系统通知），
+            // 在 begin_tracking 启动前注入，避免首个 tick 竞态拿不到句柄。
+            let _ = app_state.app_handle.set(app.handle().clone());
             commands::begin_tracking(&app_state);
             let backup_handle = app.handle().clone();
             std::thread::Builder::new()
@@ -509,54 +574,6 @@ pub fn run() {
                     loop {
                         commands::auto_backup_tick(&backup_handle);
                         std::thread::sleep(Duration::from_secs(30 * 60));
-                    }
-                })
-                .ok();
-            let monitor = Arc::new(system_load::CpuMonitor::new());
-            let app_handle = app.handle().clone();
-            std::thread::Builder::new()
-                .name("system-load-monitor".into())
-                .spawn(move || {
-                    use std::time::Duration;
-                    const OVERHEAT_PCT: f32 = 0.90;
-                    const COOL_PCT: f32 = 0.55;
-                    const SUSTAIN_OVERHEAT: u32 = 4;
-                    const SUSTAIN_COOL: u32 = 3;
-                    let mut hot_streak = 0u32;
-                    let mut cool_streak = 0u32;
-                    let mut is_overheating = false;
-                    let _ = monitor.cpu_usage();
-                    loop {
-                        std::thread::sleep(Duration::from_secs(5));
-                        let usage = match monitor.cpu_usage() {
-                            Some(u) => u,
-                            None => continue,
-                        };
-                        if !is_overheating {
-                            if usage >= OVERHEAT_PCT {
-                                hot_streak += 1;
-                                cool_streak = 0;
-                                if hot_streak >= SUSTAIN_OVERHEAT {
-                                    is_overheating = true;
-                                    let _ = app_handle.emit_to("pet", "pet-system-overload", usage);
-                                    tracing::warn!(usage, "system overheating → pet 升温");
-                                }
-                            } else {
-                                hot_streak = 0;
-                            }
-                        } else {
-                            if usage < COOL_PCT {
-                                cool_streak += 1;
-                                hot_streak = 0;
-                                if cool_streak >= SUSTAIN_COOL {
-                                    is_overheating = false;
-                                    let _ = app_handle.emit_to("pet", "pet-system-cool", usage);
-                                    tracing::info!(usage, "system cooled → pet 恢复");
-                                }
-                            } else {
-                                cool_streak = 0;
-                            }
-                        }
                     }
                 })
                 .ok();
@@ -767,8 +784,6 @@ pub fn run() {
                     const IDLE_INTERVAL_MS: u64 = 5000;
                     // 浮窗显隐状态缓存（只在翻转时调 show/hide，避免每秒无效调用）
                     let mut float_shown = false;
-                    // v0.8.0：全屏态缓存（只在翻转时通知 pet 窗口，避免每秒刷事件）
-                    let mut last_fullscreen = false;
                     loop {
                         let cfg = *state_clone
                             .status_bar_config
@@ -778,7 +793,7 @@ pub fn run() {
                         // 受「启用状态栏」总开关统管——enabled=false 时浮窗一并隐藏，
                         // 消除「总开关关了浮窗还显示」的死开关困惑。
                         // 前台全屏 → 自动隐藏，退出全屏恢复
-                        // （fullscreen 检测 Windows 实装，macOS/Linux 为 false stub）。
+                        // （fullscreen 检测 Windows/macOS 实装，Linux 恒 false）。
                         if cfg.enabled && cfg.float_enabled {
                             let want_show = !system_load::fullscreen::foreground_is_fullscreen();
                             if want_show != float_shown {
@@ -793,21 +808,6 @@ pub fn run() {
                             float_shown = false;
                             let handle = tray_clone.app_handle().clone();
                             let _ = float_window::set_float_visible(&handle, false);
-                        }
-                        // v0.8.0（2026-09-16）：前台全屏翻转 → 通知桌宠窗口。
-                        // 本线程只知道「有没有全屏」，不知道用户是否开了桌宠（那是前端
-                        // localStorage 的事），故只发事件；由 PetWindow 自己决定隐藏/恢复，
-                        // 且只在「本来就可见」时才恢复，绝不复活用户关掉的桌宠。
-                        let fs_now = system_load::fullscreen::foreground_is_fullscreen();
-                        if fs_now != last_fullscreen {
-                            last_fullscreen = fs_now;
-                            let handle = tray_clone.app_handle();
-                            let evt = if fs_now {
-                                "pet-fullscreen-enter"
-                            } else {
-                                "pet-fullscreen-exit"
-                            };
-                            let _ = handle.emit_to("pet", evt, ());
                         }
                         // 轮询节奏：浮窗可见 → 1s（前台全屏检测需要及时响应）；否则 5s 低频。
                         let fast = cfg.enabled && cfg.float_enabled;
@@ -910,9 +910,27 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            let label = window.label();
+            match event {
+                // 仅「主窗（关闭到托盘）+ float / capture（Rust 统一管理显隐的预创建单例窗）」
+                // 拦截关闭并隐藏；v1.3.0（审查 G1 修复）：pin-* 贴图窗必须走真实销毁——
+                // 此前对所有窗口 prevent_close，导致贴图「关闭」只隐藏，webview / 原生窗
+                // 随反复钉住-关闭无限累积到退出，超限淘汰与 Alt+F4 也一样只隐藏。
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if label == "main" || label == "float" || label == "capture" {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                // 贴图窗被外部关闭（Alt+F4 等）不经过 close_pin_window，这里同步清理
+                // PinState 的载荷与淘汰顺序，避免陈旧 label 一直占用 8 张上限的名额。
+                tauri::WindowEvent::Destroyed if label.starts_with("pin-") => {
+                    window
+                        .state::<std::sync::Arc<crate::AppState>>()
+                        .pin
+                        .remove(label);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -944,6 +962,7 @@ pub fn run() {
             commands::set_keyboard_enabled,
             commands::clear_keyboard_stats,
             commands::export_all,
+            commands::export_csv,
             commands::import_data,
             commands::prune_data,
             commands::backup_and_prune_device,
@@ -971,6 +990,17 @@ pub fn run() {
             commands::export_logs,
             commands::get_log_size,
             commands::get_log_dir,
+            // ===== v1.3.0（P7-B）：窗口标题脱敏（仅新数据；无历史重写命令）=====
+            title_mask::title_mask_get_config,
+            title_mask::title_mask_set_config,
+            // ===== v1.3.0（P7-C）：使用提醒通知 =====
+            reminder::reminder_get_config,
+            reminder::reminder_set_config,
+            reminder::reminder_show_notification,
+            // ===== v1.3.0（P7-A2）：贴图钉住（口径①，动态 pin-* 窗口）=====
+            screenshot::pin::create_pin_window,
+            screenshot::pin::take_pin_ready,
+            screenshot::pin::close_pin_window,
             // ===== v0.8.0（2026-09-16）：屏幕截图 =====
             screenshot::screenshot_get_config,
             screenshot::screenshot_set_config,
@@ -999,29 +1029,10 @@ pub fn run() {
             // v1.1.1：滑动截长图四件套（screenshot_long_start/capture/finish/cancel）
             // 已**移除** —— 遮罩窗是置顶窗，用户无法滚动它下方的目标窗口，
             // 功能在现有遮罩窗架构内不可达。详见 screenshot/mod.rs 修改历史。
-            pet::create_pet_window,
-            pet::show_pet_window,
-            pet::hide_pet_window,
-            pet::move_pet_window,
-            pet::set_pet_cursor_passthrough,
-            // v0.8.0：按身体 alpha 命中的穿透控制（修透明区点击死区）
-            pet::set_pet_hit_mask,
-            pet::set_pet_drag_lock,
-            pet::clear_pet_hit_mask,
-            pet::primary_button_down,
-            pet::load_pet_state,
-            pet::save_pet_state,
-            // v1.2.12（批次 2）：三平台统一 Rust 全局光标拖拽循环
-            // 当前工作区 IPC 99：v1.2.12 发布版 91 + 松手检测 1 - 无消费者命令 3 + 桌宠状态 2 + 磁盘/网络详情查询与配置 4 - 无消费者 show_float_window 1 + 键盘统计 5（`get_rules` → `get_rules_page` 只是改名，净 0）。
-            // 计数仍以 generate_handler! 实测为准，不按文档递推。
-            pet::begin_drag,
-            pet::end_drag,
-            pet::create_pet_menu_window,
-            pet::show_pet_menu_window,
-            pet::hide_pet_menu_window,
-            pet::move_pet_menu_window,
             float_window::move_float_window,
             float_window::resize_float_window,
+            // 全局左键是否仍按下：悬浮条原生拖拽后等真正松手再收尾（原属 pet/hit_mask，桌宠下线后迁入）
+            float_window::primary_button_down,
             // v1.2.2（2026-10-21）：液态玻璃能力探测（设置页开关可用性依据），IPC 82→83
             float_glass::float_glass_support,
             // v1.2.11（2026-10-27）：应用内自动升级，IPC 85→88

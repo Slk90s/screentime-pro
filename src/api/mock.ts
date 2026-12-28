@@ -1,7 +1,11 @@
 /**
  * 设计思路：在非 Tauri 环境提供模拟统计与配置数据，支撑界面和图表脱离 Rust 独立调试。
- * 修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
- * 2026-10-30 @v1.2.13: 修复 - 规则 mock 真实增删改；补独立磁盘查询并移除不存在的命令。
+ * 修改历史：
+ *   2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住 mock（create_pin_window / take_pin_ready / close_pin_window）。
+ *   2026-12-28 @v1.3.0: 新增 - P7-C 使用提醒配置 mock（reminder_get_config / reminder_set_config / reminder_show_notification）。
+ *   2026-12-26 @v1.3.0: 新增 - P7-B 窗口标题脱敏配置 mock（title_mask_get_config / title_mask_set_config）。
+ *   2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+ *   2026-10-30 @v1.2.13: 修复 - 规则 mock 真实增删改；补独立磁盘查询并移除不存在的命令。
  */
 // 浏览器预览模式下的模拟数据
 //
@@ -26,6 +30,8 @@ import type {
   SettingsOut,
   TrendsOut,
   TrendsPeriod,
+  TitleMaskConfig,
+  ReminderConfig,
 } from "../types";
 
 // 分类字典种子（与后端 sql/seed_categories.sql 对应）
@@ -64,6 +70,10 @@ const mockKeyboardConfig: KeyboardConfigOut = {
   reason: null,
 };
 let mockKeyboardCleared = false;
+// v1.3.0（P7-B）：窗口标题脱敏配置（浏览器预览默认关闭 + 空规则，与后端缺省一致）
+let mockTitleMaskConfig: TitleMaskConfig = { enabled: false, rules: [] };
+// v1.3.0（P7-C）：使用提醒配置（浏览器预览默认关闭 + 空规则）
+let mockReminderConfig: ReminderConfig = { enabled: false, rules: [] };
 
 function mockNetworkStatus(): NetworkStatusOut {
   const enabled = mockNetworkProbeConfig.enabled;
@@ -170,6 +180,14 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
     case "screenshot_cancel":
       // 与 Rust 的过期取消一致：预览没有活动原生会话，安全 no-op。
       return null;
+    case "create_pin_window":
+      // v1.3.0（P7-A2）：浏览器预览没有多窗口能力，返回假 label（真实环境由 Rust 建 pin-* 窗）
+      return "pin-preview";
+    case "take_pin_ready":
+      // 预览环境没有贴图窗口，返回空载荷
+      return null;
+    case "close_pin_window":
+      return true;
     case "get_categories":
       return mockCategories;
     case "get_rules_page": {
@@ -309,6 +327,8 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
         .map((a, i) => ({
           app_id: i + 1,
           app_name: a.name,
+          // v1.3.0（P7-C）：排行补 process_name（使用提醒的应用选择器用）
+          process_name: `${a.name.replace(/\s+/g, "")}.exe`,
           category_id: a.cat,
           total_seconds: (rand(1, 5) * 3600 + rand(0, 59) * 60) * scale,
           session_count: rand(5, 40),
@@ -512,6 +532,14 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
       return {
         path: `~/Library/Application Support/com.screentime.pro/exports/screentime_backup${args?.deviceId ? "_" + (args.deviceId as string).slice(0, 12) : ""}_mock.json`,
       } as ExportResult;
+    case "export_csv": {
+      // v1.3.0（P7-D）：CSV 导出占位路径（仅浏览器预览用）
+      const scope = (args?.scope as string) || "sessions";
+      const suffix = args?.deviceId ? "_" + (args.deviceId as string).slice(0, 12) : "";
+      return {
+        path: `~/Library/Application Support/com.screentime.pro/exports/screentime_${scope}${suffix}_mock.csv`,
+      } as ExportResult;
+    }
     case "backup_and_prune_device":
       return {
         backup_path: `~/Library/Application Support/com.screentime.pro/exports/screentime_backup_${((args?.deviceId as string) || "unknown").slice(0, 12)}_pre_purge_mock.json`,
@@ -614,6 +642,32 @@ export function mock(cmd: string, args?: Record<string, unknown>): unknown {
         native_blur: false,
         translucency: 0,
       };
+    // ===== v1.3.0（P7-B）：窗口标题脱敏配置 =====
+    case "title_mask_get_config":
+      return { ...mockTitleMaskConfig, rules: mockTitleMaskConfig.rules.map((r) => ({ ...r })) };
+    case "title_mask_set_config": {
+      const cfg = args?.config as TitleMaskConfig | undefined;
+      if (!cfg) throw new Error("title_mask_set_config 需要 config");
+      // mock 仅做最基本的校验，完整校验在 Rust 侧 validate()
+      const bad = cfg.rules.find((r) => !r.pattern.trim());
+      if (bad) throw new Error("第 1 条脱敏规则：匹配值不能为空");
+      mockTitleMaskConfig = { ...cfg, rules: cfg.rules.map((r) => ({ ...r })) };
+      return null;
+    }
+    // ===== v1.3.0（P7-C）：使用提醒通知 =====
+    case "reminder_get_config":
+      return { ...mockReminderConfig, rules: mockReminderConfig.rules.map((r) => ({ ...r })) };
+    case "reminder_set_config": {
+      const cfg = args?.config as ReminderConfig | undefined;
+      if (!cfg) throw new Error("reminder_set_config 需要 config");
+      const bad = cfg.rules.find((r) => !r.minutes || r.minutes < 1);
+      if (bad) throw new Error("提醒规则：阈值分钟数必须大于 0");
+      mockReminderConfig = { ...cfg, rules: cfg.rules.map((r) => ({ ...r })) };
+      return null;
+    }
+    case "reminder_show_notification":
+      // 浏览器预览没有系统通知通道，按发送失败返回（前端会降级为应用内提示）
+      throw new Error("mock: 浏览器预览环境不支持系统通知");
     default:
       return null;
   }

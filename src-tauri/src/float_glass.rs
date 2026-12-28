@@ -3,7 +3,7 @@
 //! 悬浮指标条的液态玻璃材质（v1.2.2，2026-10-21）。
 //!
 //! 设计：
-//! - **只服务 `float` 窗口**。pet / pet-menu / capture / main 四个窗口一律不调用本模块，
+//! - **只服务 `float` 窗口**。capture / main 等其余窗口一律不调用本模块，
 //!   它们保持原有视觉（见需求边界）。`apply()` 内有 label 断言兜底。
 //! - 系统材质路线：不自己画模糊，而是让操作系统合成器（DWM / WindowServer）在窗口背后
 //!   渲染真实模糊。原因见 LIQUIDGLASS-FEASIBILITY-2026-10-21.md §1.3——CSS
@@ -396,7 +396,7 @@ fn platform_apply(_window: &WebviewWindow, _glass: bool) -> Result<(), String> {
 pub fn apply(window: &WebviewWindow, glass: bool) -> Result<(), String> {
     if window.label() != FLOAT_WINDOW_LABEL {
         // 防御性断言：本模块只服务 float 窗口。别的窗口一旦误调直接拒绝，
-        // 避免 pet / capture 等窗口被意外套上材质（需求明确要求它们保持原样）。
+        // 避免 capture 等窗口被意外套上材质（需求明确要求它们保持原样）。
         return Err(format!(
             "float_glass 仅支持 `{FLOAT_WINDOW_LABEL}` 窗口，收到 `{}`",
             window.label()

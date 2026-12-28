@@ -22,6 +22,8 @@
   启动预请求与 `screenshot-permission-changed` 监听均已移除。
 
   修改历史：
+    2026-12-25 @v1.3.0: 样式 - 弹窗配色改走全局令牌（原 --primary #3370ff 蓝色与未定义的
+      --bg-elev/--text-2 回退色与橙色品牌不一致），主按钮改品牌 accent、弹窗补中性边框。
     2026-11-02 @v1.2.12: 修复 - 已授权后的重启不再撤销权限。
     2026-09-20 @v0.9.4: 初始创建。
 -->
@@ -199,8 +201,9 @@ onBeforeUnmount(stopPoll);
 }
 .perm-dialog {
   width: min(420px, calc(100vw - 48px));
-  background: var(--bg-elev, #fff);
-  color: var(--text, #1f2329);
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
   padding: 18px 20px 14px;
@@ -222,19 +225,20 @@ onBeforeUnmount(stopPoll);
   border: none;
   background: transparent;
   cursor: pointer;
-  color: var(--text-2, #8a8f99);
+  color: var(--muted);
   font-size: 13px;
   padding: 2px 6px;
   border-radius: 6px;
 }
 .perm-dialog-close:hover {
-  background: var(--bg-hover, rgba(0, 0, 0, 0.06));
+  background: var(--seg-bg);
+  color: var(--text);
 }
 .perm-dialog-reason {
   margin: 12px 0 14px;
   font-size: 13px;
   line-height: 1.6;
-  color: var(--text, #1f2329);
+  color: var(--text);
 }
 .perm-dialog-actions {
   display: flex;
@@ -243,24 +247,25 @@ onBeforeUnmount(stopPoll);
   flex-wrap: wrap;
 }
 .perm-btn {
-  border: 1px solid var(--border, #dcdfe6);
-  background: var(--bg, #fff);
-  color: var(--text, #1f2329);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
   border-radius: 8px;
   padding: 7px 14px;
   font-size: 13px;
   cursor: pointer;
 }
 .perm-btn:hover {
-  background: var(--bg-hover, rgba(0, 0, 0, 0.04));
+  background: var(--seg-bg);
 }
 .perm-btn--primary {
-  background: var(--primary, #3370ff);
-  border-color: var(--primary, #3370ff);
+  background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
 }
 .perm-btn--primary:hover {
-  filter: brightness(1.06);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 .perm-btn:disabled {
   opacity: 0.6;
@@ -272,14 +277,14 @@ onBeforeUnmount(stopPoll);
   align-items: center;
   gap: 4px;
   font-size: 13px;
-  color: var(--success, #34c724);
+  color: var(--success);
   font-weight: 600;
 }
 .perm-dialog-detail-toggle {
   margin-top: 14px;
   border: none;
   background: transparent;
-  color: var(--text-2, #8a8f99);
+  color: var(--muted);
   font-size: 12px;
   cursor: pointer;
   padding: 0;
@@ -287,11 +292,11 @@ onBeforeUnmount(stopPoll);
 .perm-dialog-detail {
   margin-top: 8px;
   padding: 10px 12px;
-  background: var(--bg-subtle, rgba(0, 0, 0, 0.03));
+  background: var(--seg-bg);
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.7;
-  color: var(--text-2, #5c5f66);
+  color: var(--muted);
 }
 .perm-dialog-detail p {
   margin: 4px 0;
@@ -299,7 +304,7 @@ onBeforeUnmount(stopPoll);
 .perm-dialog-detail-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  color: var(--text, #1f2329);
+  color: var(--text);
   user-select: text;
 }
 </style>

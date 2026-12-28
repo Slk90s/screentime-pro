@@ -41,7 +41,7 @@ pub struct WindowsTracker;
 
 /// 本程序自家的**辅助窗口**标题（与 tauri.conf.json 各窗口 title 一致）。
 ///
-/// v1.2.1 修复「记录 screentime-pro · ScreenTime Float」：float / pet / pet-menu / capture
+/// v1.2.1 修复「记录 screentime-pro · ScreenTime Float」：float / capture
 /// 与主窗口同属一个进程、同一个 exe，差别只在窗口标题。在这些窗口上按下（浮窗整条是
 /// 原生 startDragging 拖拽区）会让它们短暂成为 `GetForegroundWindow` 的前台窗口，
 /// 旧实现无差别采集 → 把自家悬浮窗当成被追踪应用 upsert 入库。
@@ -49,10 +49,8 @@ pub struct WindowsTracker;
 /// 这里按标题把辅助窗口识别出来并当作「无前台」跳过（采样循环忽略该 tick、不建会话）。
 /// **主窗口 `ScreenTime Pro` 刻意不在列表中**：用户真正在操作设置面板时记录本程序是
 /// 预期行为（v0.9.7 仅修了其「名称重复展示」，未排除自身）。
-const SELF_HELPER_TITLES: [&str; 4] = [
+const SELF_HELPER_TITLES: [&str; 2] = [
     "ScreenTime Float",
-    "ScreenTime Pet",
-    "ScreenTime Pet Menu",
     "ScreenTime Capture",
 ];
 
@@ -83,7 +81,7 @@ impl PlatformTracker for WindowsTracker {
             //   前台=WorkBuddy(真实应用)     → 18s 新增 1 条
             //
             // 这条 visible 检查是**通用兜底**：根治靠 `tauri.conf.json` 里把该窗口的
-            // `focus` 改回 false（与 pet / pet-menu / float 三个隐藏窗保持一致）。
+            // `focus` 改回 false（与 float 隐藏窗保持一致）。
             // 但配置只影响「以后新建的窗口」，且第三方/系统也可能造出隐藏前台窗，
             // 所以这里再判一次可见性——判据本身是「用户在看的东西才可能有使用时长」。
             if !IsWindowVisible(hwnd).as_bool() {
@@ -103,7 +101,7 @@ impl PlatformTracker for WindowsTracker {
                 None
             };
 
-            // 自家辅助窗口抢前台（点浮窗/拖桌宠/截图遮罩）→ 当作无前台跳过，
+            // 自家辅助窗口抢前台（点浮窗/截图遮罩）→ 当作无前台跳过，
             // 不把 ScreenTime Float 之类录成被追踪应用（v1.2.1）
             if let Some(t) = window_title.as_deref() {
                 if SELF_HELPER_TITLES.contains(&t) {

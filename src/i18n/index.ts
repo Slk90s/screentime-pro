@@ -13,7 +13,7 @@ import enUS from "./en-US";
 export const SUPPORTED_LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 export const STORAGE_KEY = "app-locale";
-// 跨 webview 语言同步事件名（桌宠菜单等独立窗口有各自独立的 i18n 实例）
+// 跨 webview 语言同步事件名（悬浮条等独立窗口有各自独立的 i18n 实例）
 export const LOCALE_EVENT = "locale-changed";
 
 // 读取已保存语言；无则用浏览器/系统语言，缺省 zh-CN
@@ -48,10 +48,9 @@ export function setLocale(locale: Locale): void {
   } catch {
     /* 存储不可用时忽略 */
   }
-  // 跨 webview 同步：桌宠菜单（pet-menu）是独立 Tauri 窗口，拥有各自独立的
-  // i18n 实例，仅改主窗口实例无法让它跟随语言切换。经 Tauri 全局事件广播
-  // （与 pet-skin-changed / pet-enabled-changed 同模式），各窗口在 main.ts
-  // 注册监听后同步本窗口 i18n 实例。非 Tauri 环境（浏览器预览）静默忽略。
+  // 跨 webview 同步：悬浮条（float）是独立 Tauri 窗口，拥有各自独立的
+  // i18n 实例，仅改主窗口实例无法让它跟随语言切换。经 Tauri 全局事件广播，
+  // 各窗口在 main.ts 注册监听后同步本窗口 i18n 实例。非 Tauri 环境（浏览器预览）静默忽略。
   try {
     void emit(LOCALE_EVENT, locale);
   } catch {
@@ -60,7 +59,7 @@ export function setLocale(locale: Locale): void {
 }
 
 // 各 webview 启动时调用一次：监听 locale-changed 并同步本窗口独立的 i18n 实例。
-// 放在 main.ts（每个 webview 都执行），确保 pet-menu 等独立窗口跟随语言切换。
+// 放在 main.ts（每个 webview 都执行），确保 float 等独立窗口跟随语言切换。
 let localeSyncReady = false;
 export function initLocaleSync(): void {
   if (localeSyncReady) return;

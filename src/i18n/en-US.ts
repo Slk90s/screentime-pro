@@ -1,6 +1,16 @@
 /**
  * 设计思路：提供与中文词表相同语义键结构的英文词条，保证界面文案可整体切换。
- * 修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+ * 修改历史：
+ *   2026-12-28 @v1.3.0: 调整 - 规则二级编辑页：新增 titleMaskCount / titleMaskEditorDesc /
+ *     reminderCount / reminderEditorDesc（4 键），diagHint 去 <strong> 标签改纯文本（Tooltip 渲染）；
+ *     总键数 607 → 611。
+ *   2026-12-28 @v1.3.0: 调整 - 设置页整理：rulesDesc 改写 + rulesCategorySub 新增，
+ *     删除失去引用的 titleMaskDesc / titleMaskRules（总键数 608 → 607）。
+ *   2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住文案（shot.pinToScreen + pin.close 共 2 键）。
+ *   2026-12-28 @v1.3.0: 新增 - P7-C 使用提醒卡片与通知文案（settings.reminder* 29 键 + reminder.* 7 键）。
+ *   2026-12-26 @v1.3.0: 新增 - P7-B 窗口标题脱敏卡片文案（settings.titleMask* 共 24 键）。
+ *   2026-12-25 @v1.3.0: 新增 - P7-A1 截图标注「椭圆」「序号」按钮文案（shot.toolEllipse / shot.toolNumber）。
+ *   2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
  */
 // English messages (fallback: zh-CN)
 export default {
@@ -192,10 +202,15 @@ export default {
     fullscreen: "Full screen",
     undo: "Undo",
     toolRect: "Rectangle",
+    // v1.3.0（P7-A1）：椭圆 + 序号标注
+    toolEllipse: "Ellipse",
     toolArrow: "Arrow",
     toolPen: "Pen",
     toolMosaic: "Mosaic (redact)",
     toolText: "Text",
+    toolNumber: "Number",
+    // v1.3.0（P7-A2）：贴图钉住（口径①）
+    pinToScreen: "Pin to desktop",
     ocr: "Extract text (offline)",
     ocrBusy: "Recognizing…",
     ocrEmpty: "No text found — try shrinking the selection around the text",
@@ -393,7 +408,9 @@ export default {
     generalTitle: "General",
     generalDesc: "Device info & data retention policy",
     rulesTitle: "Classification rules",
-    rulesDesc: "Manage automatic app categories with search and pagination",
+    // v1.3.0：标题脱敏并入本板块，描述一并覆盖两类规则
+    rulesDesc: "Manage automatic app categories and window title masking; categories support search and pagination",
+    rulesCategorySub: "App categories",
     rulesManage: "Manage rules",
     rulesCount: "{n} rules",
     keyboardTitle: "Keyboard input stats",
@@ -419,6 +436,73 @@ export default {
     backupHint:
       "Export all local data as a JSON backup, or merge in files exported from other devices (deduped by time+app+device).",
     export: "Export backup",
+    exportCsvSessions: "Export CSV (session details)",
+    exportCsvDaily: "Export CSV (daily summary)",
+    // v1.3.0（P7-B）：窗口标题脱敏（仅对新保存 / 新导入数据生效）
+    titleMaskTitle: "Window title masking",
+    titleMaskEnabled: "Enable title masking",
+    titleMaskScopeHint:
+      "Note: applies only to sessions saved after enabling, live window titles, and data imported from now on. Existing history is not backfilled or rewritten. If classification rules rely on window titles, recalculating them after masking will no longer see the original text.",
+    titleMaskEmpty: "No rules yet. Click \"Add rule\" to configure keywords to hide or redact.",
+    // v1.3.0：规则二级编辑页（主卡计数 + 入口）
+    titleMaskCount: "{n} rules",
+    titleMaskEditorDesc:
+      "Apply rules to window titles saved from now on and to future imports. Existing history stays as-is and is never rewritten.",
+    titleMaskMatchLabel: "Match type",
+    titleMaskMatchContains: "Contains",
+    titleMaskMatchEquals: "Equals",
+    titleMaskMatchPrefix: "Starts with",
+    titleMaskMatchSuffix: "Ends with",
+    titleMaskMatchRegex: "Regular expression",
+    titleMaskPatternPh: "Text to match in the title",
+    titleMaskActionLabel: "Action",
+    titleMaskActionHide: "Hide entire title",
+    titleMaskActionRedact: "Replace matches with ***",
+    titleMaskPatternHint: "Rules are evaluated top to bottom; the first match wins. Matching is case-insensitive.",
+    titleMaskRuleEnabled: "Enable this rule",
+    titleMaskRemove: "Remove",
+    titleMaskAdd: "Add rule",
+    titleMaskSave: "Save masking settings",
+    titleMaskSaving: "Saving…",
+    titleMaskSaved: "Masking settings saved. They apply to new records only.",
+    titleMaskEmptyPattern: "Rule {n}: pattern cannot be empty.",
+    // v1.3.0（P7-C）：使用提醒通知
+    reminderTitle: "Usage reminders",
+    reminderDesc:
+      "While the app stays in the tray, show a system notification when daily total usage, a single app's daily usage, or continuous usage reaches a limit. Each rule fires at most once per day.",
+    reminderEnabled: "Enable usage reminders",
+    reminderPlatformHint:
+      "System notifications depend on platform and permissions: Windows shows Toasts only in the installed build, macOS asks for notification permission on first use, Linux needs a notification service. If sending fails, an in-app notice is shown instead.",
+    reminderRules: "Reminder rules",
+    // v1.3.0：规则二级编辑页（主卡计数 + 入口）
+    reminderCount: "{n} rules",
+    reminderEditorDesc:
+      "Each rule fires at most once per day; click \"Save reminder settings\" to apply changes.",
+    reminderEmpty: "No rules yet. Click \"Add rule\" to set a daily total limit, an app limit, or a continuous usage break reminder.",
+    reminderKindLabel: "Reminder type",
+    reminderKindDailyTotal: "Daily total limit",
+    reminderKindAppDaily: "Daily app limit",
+    reminderKindContinuous: "Continuous usage break",
+    reminderMinutesLabel: "Threshold (minutes)",
+    reminderMinutesUnit: "min",
+    reminderAppLabel: "Target app",
+    reminderAppPlaceholder: "Select an app",
+    reminderBreakResetLabel: "Break reset",
+    reminderBreakResetHint:
+      "During continuous usage, being idle for the break-reset minutes counts as a break: the continuous timer resets and the reminder can fire again (default 5 minutes).",
+    reminderRuleEnabled: "Enable this rule",
+    reminderRemove: "Remove",
+    reminderAdd: "Add rule",
+    reminderSave: "Save reminder settings",
+    reminderSaving: "Saving…",
+    reminderSaved: "Reminder settings saved.",
+    reminderMinutesInvalid: "Rule {n}: threshold must be greater than 0 minutes.",
+    reminderAppMissing: "Rule {n}: no target app selected.",
+    reminderBreakInvalid: "Rule {n}: break reset must be at least 1 minute.",
+    reminderTest: "Send test reminder",
+    reminderTesting: "Sending…",
+    reminderTestSent: "Test notification sent. Check your system notification center.",
+    reminderTestFailed: "Failed to send test notification.",
     import: "Import & merge",
     autoBackup: "Auto backup (local)",
     autoBackupDesc:
@@ -436,7 +520,7 @@ export default {
     backingUp: "Backing up…",
     diag: "Logs & diagnostics",
     diagHint:
-      "Need to report an issue? Export logs to Desktop and send them to the developer. Logs contain only error summaries and app-switch stats; <strong>no window titles / chat content / passwords</strong>.",
+      "Need to report an issue? Export logs to Desktop and send them to the developer. Logs contain only error summaries and app-switch stats; no window titles / chat content / passwords.",
     logSize: "Current log usage: <strong>{size}</strong> (default 15MB cap, 3-day rotation)",
     exportLogs: "Export logs to Desktop",
     openLogDir: "Open log folder",
@@ -466,6 +550,7 @@ export default {
     storage: "Local SQLite · No upload · Privacy-first",
     storageLabel: "Storage",
     exportedBackup: "Backup exported",
+    csvExported: "CSV exported",
     exportedMsg: "File saved to:\n{path}",
     logExported: "Logs exported",
     logExportedMsg:
@@ -520,6 +605,20 @@ export default {
     checkUpdateFailed: "Update check failed",
     checkUpdateFailedMsg:
       "Update check failed: {err}\n\nCommon causes: no network / GitHub rate limit / wrong repo.",
+  },
+  // ===== v1.3.0（P7-C）：使用提醒通知（主窗 i18n 组文案，与 Rust 兜底文案语义一致）=====
+  reminder: {
+    notifyTitle: "Usage reminder",
+    dailyTotalBody: "Today's total usage has reached {n} minutes. Take a break.",
+    appDailyBody: "{app} has been used for {n} minutes today.",
+    currentApp: "Current app",
+    continuousBody: "You've been using the device continuously for {n} minutes. Time to move around.",
+    testTitle: "Usage reminder (test)",
+    testBody: "This is a test notification: reminders will pop up in the background when limits are reached.",
+  },
+  // ===== v1.3.0（P7-A2）：贴图钉住窗口（label='pin-*'）=====
+  pin: {
+    close: "Close pinned image",
   },
   rules: {
     title: "Classification rules (auto-categorization engine)",
@@ -661,91 +760,6 @@ export default {
       explainReady: "{attempts} probes in the last 5 minutes; failures use the same window.",
       explainSampling: "Jitter comes from adjacent probe samples, not continuous per-second smoothing: every 2 s during warmup, about every 10 s when stable, with consecutive-failure backoff up to 60 s.",
       explainLinkDown: "Link is down; quality probing resumes after reconnection.",
-    },
-  },
-  pet: {
-    settings: {
-      title: "Desktop Pet",
-      enabled: "Enable Pet",
-      enabledDesc: "Show a draggable desktop pet",
-      open: "Show Pet",
-      close: "Hide Pet",
-      resetPos: "Reset Position",
-      resetPosDesc: "Move the pet back to the bottom-right default",
-      editor: "Edit Expressions",
-      skinTitle: "Skin",
-      skinDesc: "Switch pet appearance (also available from pet right-click menu)",
-      skinNewBadge: "New",
-      on: "On",
-      off: "Off",
-    },
-    // v1.2.2: Skin description localization (manifest.description is hardcoded Chinese; Settings page and
-    // context-menu tooltip both read these keys, falling back to the manifest text when a key is missing)
-    skins: {
-      "popmart-3d": {
-        desc: "Pop Mart style 3D figure: a transparent-background panda in a yellow hat holding a guitar floats on your desktop, with status shown via floating badges",
-      },
-      spiderman: {
-        desc: "Red-and-blue web-suit chibi hero floats on your desktop with a 6-frame breathing loop, with status shown via floating badges",
-      },
-    },
-    state: {
-      idle: "Idle",
-      working: "Working",
-      developing: "Coding",
-      designing: "Designing",
-      gaming: "Gaming",
-      chatting: "Chatting",
-      meeting: "Meeting",
-      listening: "Listening",
-      shopping: "Shopping",
-      eating: "Eating",
-      sleeping: "Sleeping",
-      slacking: "Slacking",
-      happy: "Happy",
-      sad: "Sad",
-      angry: "Angry",
-      surprised: "Surprised",
-    },
-    feed: {
-      title: "Feed",
-      bamboo: "Bamboo",
-      apple: "Apple",
-      candy: "Candy",
-      todayLimit: "Daily feed limit reached (5). Come back tomorrow!",
-      success: "Fullness +{n}",
-      full: "Already full",
-      reaction: "Yummy!",
-    },
-    menu: {
-      switchState: "Switch State",
-      autoMode: "Auto (follow foreground app)",
-      title: "Pet Menu",
-    },
-    editor: {
-      title: "Expression Editor",
-      save: "Save",
-      reset: "Reset All",
-      resetConfirm: "Reset all custom expressions? Default emoji per state will be restored.",
-      preview: "Preview",
-      saved: "Saved",
-      expression: "Expression",
-      emojiPlaceholder: "Type emoji(s), e.g. 💼 ♥ ✨",
-      emojiHint: "Leave empty to use the built-in default. Multiple emoji are allowed.",
-      quickPick: "Quick pick",
-      clearState: "Reset this state to default",
-      previewTip: "Live preview of the current skin's pet",
-      reactionTest: "Click Reactions",
-      reactionJump: "Jump",
-      reactionSquash: "Squash",
-      reactionJolt: "Jolt",
-      reactionWeb: "Web-shoot",
-      skinWebNote: "Spider-Man skin: clicking the pet cycles Jump / Squash / Jolt / Web-shoot",
-      idleTest: "Idle Actions",
-      idleSwing: "Swing",
-      idlePose: "Pose",
-      idleCrouch: "Crouch",
-      idleWeb: "Web-shoot",
     },
   },
 };

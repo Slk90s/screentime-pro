@@ -1,10 +1,9 @@
 <!--
   App.vue
-  应用根组件：主窗口（使用时间统计 UI）+ 桌宠独立 webview 分支（PetWindow）+ 桌宠菜单独立 webview 分支（PetMenuWindow，v0.6.2-beta.17）。
+  应用根组件：主窗口（使用时间统计 UI）+ 按窗口 label 分流的悬浮指标条 / 截图遮罩分支。
 
   设计思路：
-  - 通过 isPetWindow 区分「主窗口」与「桌宠透明置顶窗口」两个 Tauri webview
-  - isPetMenuWindow 区分桌宠菜单独立 webview（独立 Tauri 窗口，菜单可拖到全桌面）
+  - 通过 webview label 区分「主窗口」「悬浮指标条」「截图遮罩」三个 Tauri webview
   - 顶部实时指示栏读取 get_current_foreground 返回值（snake_case），用于验证确实在采集其他软件
   - 页面切换：**没有路由库、没有 keep-alive**。主窗口只有一个 <Dashboard />，
     Dashboard 内部用 v-if 在「统计概览 / 趋势 / 分类规则 / 设置」四个 tab 间切换。
@@ -17,13 +16,16 @@
     - 2026-08-05 @v0.6.2-beta.26: 修复 - 浏览器预览时 getCurrentWebviewWindow() 抛错导致白屏
     - 2026-09-10 @v0.7.6: 新增 - 悬浮指标条独立 webview 分支（FloatBar，label='float'）
     - 2026-10-22 @v1.2.5: 文档 - 更正「路由用动态组件 + keep-alive」的过时说明（实际无路由、无 keep-alive）
+    - 2026-12-24 @v1.2.17: 移除 - 桌宠功能下线，删除 PetWindow / PetMenuWindow 两个分支
+    - 2026-12-25 @v1.3.0: 样式 - 截图结果提示去掉彩色左边框（见 style.css `.shot-toast`）
+    - 2026-12-28 @v1.3.0: 新增 - P7-C 使用提醒：主窗监听 Rust 事件 `reminder-fired` → i18n 组文案 →
+      调 `reminder_show_notification` 发系统通知；发送失败降级为应用内提示条（复用 `.shot-toast` 中性样式）
+    - 2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住：label 以 `pin-` 开头的动态窗口渲染 `<PinWindow />`
+      （不进入主窗分支与轮询；`isMainWindow` 排除 pin 窗口）
 -->
 <template>
-  <!-- v0.6.0-beta 桌宠窗口分支：独立 webview 渲染 PetWindow（透明/置顶/无主 UI） -->
-  <PetWindow v-if="isPetWindow" />
-  <!-- v0.6.2-beta.17 桌宠菜单独立 webview 分支：在独立 Tauri 窗口内渲染菜单，
-       position:fixed 相对自己 webview 视口（≈ 全桌面），菜单可自由拖到任意位置 -->
-  <PetMenuWindow v-else-if="isPetMenuWindow" />
+  <!-- v1.3.0（P7-A2）贴图钉住独立 webview 分支：pin-* 动态无边框置顶小窗 -->
+  <PinWindow v-if="isPinWindow" />
   <!-- v0.7.6 悬浮指标条独立 webview 分支：透明置顶指标条（label='float'） -->
   <FloatBar v-else-if="isFloatWindow" />
   <!-- v0.8.0 截图遮罩独立 webview 分支：全屏透明遮罩 + QQ 式工具栏（label='capture'） -->
@@ -74,7 +76,8 @@
     </main>
 
     <!-- v0.8.0：截图完成提示（剪贴板优先，故文案强调「直接粘贴」；落盘则补一句已保存）。
-         v1.2.14：图标由实心色块改为 AppIcon 线性矢量，见 style.css `.shot-toast-icon` 注释。 -->
+         v1.2.14：图标由实心色块改为 AppIcon 线性矢量，见 style.css `.shot-toast-icon` 注释。
+         v1.3.0：去掉左侧彩色竖条（模板化 AI 提示框外观），只留中性卡片边框 + 图标颜色表意。 -->
     <div v-if="shotToast" class="shot-toast">
       <span class="shot-toast-icon"><AppIcon name="checkCircle" :size="17" /></span>
       <span class="shot-toast-msg">{{ shotToast }}</span>
@@ -88,6 +91,13 @@
       <span class="shot-toast-icon shot-toast-icon--error"><AppIcon name="warning" :size="17" /></span>
       <span class="shot-toast-msg">{{ shotError }}</span>
       <button class="shot-toast-close" @click="shotError = null" :title="t('app.dismissTip')"><AppIcon name="x" /></button>
+    </div>
+
+    <!-- v1.3.0（P7-C）：使用提醒的应用内降级提示（系统通知发送失败时显示；无彩色边框中性样式） -->
+    <div v-if="reminderToast" class="shot-toast" role="alert">
+      <span class="shot-toast-icon"><AppIcon name="clock" :size="17" /></span>
+      <span class="shot-toast-msg">{{ reminderToast }}</span>
+      <button class="shot-toast-close" @click="reminderToast = null" :title="t('app.dismissTip')"><AppIcon name="x" /></button>
     </div>
 
     <!-- v0.9.4：macOS「屏幕录制」授权紧凑弹窗（一句话原因 + 去授权/重置并重启 +
@@ -127,38 +137,38 @@ import { useI18n } from "vue-i18n";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { isTauri } from "./api/tracker";
 
-// v0.6.0-beta 桌宠窗口检测：当前 webview label 是 'pet' 时只渲染 PetWindow（透明/置顶）
-// 浏览器预览（非 Tauri）下没有 webview，直接返回 false，避免 getCurrentWebviewWindow() 抛错导致白屏
+// 浏览器预览（非 Tauri）下没有 webview，直接返回 ""，避免 getCurrentWebviewWindow() 抛错导致白屏
 const currentLabel = isTauri ? getCurrentWebviewWindow().label : "";
-const isPetWindow = currentLabel === "pet";
-// v0.6.2-beta.17 桌宠菜单窗口检测：label 是 'pet-menu' 时只渲染 PetMenuWindow
-const isPetMenuWindow = currentLabel === "pet-menu";
 // v0.7.6 悬浮指标条窗口检测：label 是 'float' 时只渲染 FloatBar
 const isFloatWindow = currentLabel === "float";
 // v0.8.0 截图遮罩窗口检测：label 是 'capture' 时只渲染 CaptureOverlay
 const isCaptureWindow = currentLabel === "capture";
-// v1.2.11（整改 0.10）：五个窗口共用同一份 index.html，`App.vue` 对每个 webview
+// v1.3.0（P7-A2）贴图钉住窗口检测：label 以 'pin-' 开头（动态 pin-N）时只渲染 PinWindow
+const isPinWindow = currentLabel.startsWith("pin-");
+// v1.2.11（整改 0.10）：三个窗口共用同一份 index.html，`App.vue` 对每个 webview
 // 都会挂载一次。下面 onMounted 那一整套（权限查询 / WebView2 检测 / 8 个事件监听 /
-// 自启检查 / start / 2s 轮询）**只有主窗需要**，其余四个窗口跑了既没人读结果，
+// 自启检查 / start / 2s 轮询）**只有主窗需要**，其余窗口跑了既没人读结果，
 // 又会各自留下一个永不停歇的 2 秒定时器。
 // ⚠️ 非 Tauri（浏览器预览）时 currentLabel = ""，这里判定为主窗，行为不变。
-const isMainWindow =
-  !isPetWindow && !isPetMenuWindow && !isFloatWindow && !isCaptureWindow;
+const isMainWindow = !isFloatWindow && !isCaptureWindow && !isPinWindow;
 
-// 仅在桌宠窗口引入 PetWindow 组件，避免主窗口打包
-import PetWindow from "./pet/PetWindow.vue";
-// 仅在菜单窗口引入 PetMenuWindow 组件，避免桌宠窗口和主窗口打包
-import PetMenuWindow from "./pet/PetMenuWindow.vue";
 // v0.7.6：悬浮指标条分支
 import FloatBar from "./float/FloatBar.vue";
 // v0.8.0：截图遮罩分支
 import CaptureOverlay from "./screenshot/CaptureOverlay.vue";
+// v1.3.0（P7-A2）：贴图钉住分支
+import PinWindow from "./screenshot/PinWindow.vue";
 // v0.9.4：macOS 屏幕录制授权紧凑弹窗
 import PermissionDialog from "./screenshot/PermissionDialog.vue";
 import Dashboard from "./views/Dashboard.vue";
 import { tracker } from "./api/tracker";
 import { formatDuration } from "./utils/format";
-import type { CurrentForegroundOut, PermissionStatus, ScreenshotResult } from "./types";
+import type {
+  CurrentForegroundOut,
+  PermissionStatus,
+  ScreenshotResult,
+  FiredReminder,
+} from "./types";
 
 const { t } = useI18n();
 
@@ -240,6 +250,9 @@ let timer: number | undefined;
 // v1.1.0：延时截图倒计时剩余秒数（0 = 无倒计时）。由 Rust screenshot-countdown 事件驱动
 const countdown = ref(0);
 let countdownKeys: { remove: () => void } | null = null;
+// v1.3.0（P7-C）：使用提醒的应用内降级提示（系统通知发送失败时显示，8s 自动消失）
+const reminderToast = ref<string | null>(null);
+let reminderToastTimer: number | undefined;
 // 已注册的 Tauri 事件监听器「注销函数」集合，统一在 onBeforeUnmount 注销（防监听器泄漏）
 const unlisteners: Array<() => void> = [];
 
@@ -356,8 +369,40 @@ async function ensureAutostart() {
   }
 }
 
+// ===== v1.3.0（P7-C）：使用提醒通知 =====
+/** 按触发类型用 i18n 拼通知正文（与 Rust 兜底文案语义一致，多语言由前端负责） */
+function buildReminderBody(fired: FiredReminder): string {
+  if (fired.kind === "daily_total_limit") {
+    return t("reminder.dailyTotalBody", { n: fired.minutes });
+  }
+  if (fired.kind === "app_daily_limit") {
+    return t("reminder.appDailyBody", {
+      app: fired.app_name || t("reminder.currentApp"),
+      n: fired.minutes,
+    });
+  }
+  return t("reminder.continuousBody", { n: fired.minutes });
+}
+
+/**
+ * 收到 Rust 触发事件：组 i18n 文案 → 发系统通知。
+ * 发送失败（Linux 无通知服务 / Windows 未安装版 / macOS 未授权等）→ 降级应用内提示条。
+ */
+async function handleReminderFired(fired: FiredReminder): Promise<void> {
+  const title = t("reminder.notifyTitle");
+  const body = buildReminderBody(fired);
+  try {
+    await tracker.showReminderNotification(title, body);
+  } catch (err) {
+    console.warn("[reminder] 系统通知发送失败，降级为应用内提示", err);
+    reminderToast.value = `${title}：${body}`;
+    if (reminderToastTimer) clearTimeout(reminderToastTimer);
+    reminderToastTimer = window.setTimeout(() => (reminderToast.value = null), 8000);
+  }
+}
+
 onMounted(async () => {
-  // v1.2.11（整改 0.10）：桌宠 / 菜单 / 悬浮条 / 遮罩这四个窗口跑来这里只做一件事——
+  // v1.2.11（整改 0.10）：悬浮条 / 遮罩这两个窗口跑来这里只做一件事——
   // 白跑一遍再各留一个 2s 定时器。它们的结果没有任何消费者（模板按 label 分支，
   // 这些窗口只渲染各自的子组件），`perm`/`live`/`shotToast` 全是死值。
   // 遮罩窗最吃亏：每次截图都会 `set_focus`，把权限查询与整套 IPC 再触发一遍。
@@ -459,6 +504,13 @@ onMounted(async () => {
         }
       })
     );
+    // v1.3.0（P7-C）：使用提醒触发（Rust 判定 → 主窗口组 i18n 文案 → 发系统通知）。
+    // 主窗口关闭到托盘时 webview 常驻（CloseRequested 只 hide 不销毁），监听器一直有效。
+    unlisteners.push(
+      await listen<FiredReminder>("reminder-fired", (ev) => {
+        void handleReminderFired(ev.payload);
+      })
+    );
   } catch { /* 非 Tauri 环境 */ }
 
   // 首次运行默认开启开机自启
@@ -476,6 +528,7 @@ onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
   if (toastTimer) clearTimeout(toastTimer);
   if (errTimer) clearTimeout(errTimer);
+  if (reminderToastTimer) clearTimeout(reminderToastTimer);
   removeCountdownKey();
   // 注销所有 Tauri 事件监听器，防止监听器累积泄漏
   for (const un of unlisteners) {

@@ -1,14 +1,154 @@
 <!--
-  设计思路：按功能卡片组织设置项，统一处理配置读写、备份、桌宠、截图和应用更新等操作。
+  设计思路：按功能卡片组织设置项，统一处理配置读写、备份、截图和应用更新等操作。
   修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+            2026-12-24 @v1.2.17: 移除 - 桌宠功能下线，删除桌宠卡（开关/皮肤/编辑器）与相关事件监听。
+            2026-12-25 @v1.3.0: 新增 - 备份卡增加「导出 CSV（会话明细 / 日汇总）」入口（P7-D）；导出弹窗标题按操作类型动态显示。
+            2026-12-26 @v1.3.0: 新增 - 「窗口标题脱敏」卡片（P7-B）：总开关 + 规则列表（匹配方式/匹配值/处理方式/启用/删除）+ 保存。
+            2026-12-28 @v1.3.0: 新增 - 「使用提醒」卡片（P7-C）：三类规则（每日总时长上限 / 单应用每日上限 / 连续使用休息）+ 发送测试提醒。
+            2026-12-28 @v1.3.0: 调整 - UI 整理：「窗口标题脱敏」并入「分类规则」卡片（新增 rulesCategorySub 子标题，卡片描述覆盖两类规则）；
+            「状态栏」卡片排版统一为「行内控件 + ? 详情 Tooltip」，磁盘范围 / 悬浮条 / 玻璃 / 网络探测的冗长提示全部收进详情（删除行下长段落）。
+            2026-12-28 @v1.3.0: 调整 - 规则二级编辑页：标题脱敏 / 使用提醒规则列表改为「主卡计数 + 管理规则入口 + 二级页限高滚动」，
+            修复无限添加规则拉长设置页的问题；标题脱敏 / 使用提醒 / 自动备份 / 备份目录 / 保留天数 / 日志诊断的说明统一收进 Tooltip 详情。
 -->
 <template>
   <!-- 设置页（v0.6.2-beta.19 重构）
        视觉：每功能一卡片，head 区域 圆角色块图标 + 标题/副标题，body 区域放交互控件。
-       功能不裁：原 Settings 全部功能（设备名/空闲阈值/保留天数/语言/自启/备份导入/日志/危险区/桌宠/皮肤/编辑器/检查更新/关于）全部保留。 -->
+       功能不裁：原 Settings 全部功能（设备名/空闲阈值/保留天数/语言/自启/备份导入/日志/危险区/检查更新/关于）全部保留。 -->
   <!-- 2026-11-02 @v1.2.12: 修复 - 所有配置提交前先取得权威基线，读取失败不得写入；截图多选阻止冒泡并在单删后清理已选 ID。 -->
   <div class="settings">
     <RulesView v-if="rulesOpen" embedded @close="closeRules" />
+    <!-- v1.3.0：标题脱敏 / 使用提醒规则二级编辑页（与「应用归类」子页同模式，
+         避免规则列表无限添加把设置页拉长；编辑页内列表限高滚动） -->
+    <template v-else-if="subPage === 'titleMask'">
+      <div class="setting-card">
+        <div class="card-head subpage-head">
+          <button class="subpage-back" @click="closeSubPage"><span class="arrow">←</span> {{ t("rules.backToSettings") }}</button>
+          <div class="head-text">
+            <h3>{{ t("settings.titleMaskTitle") }}</h3>
+            <p>{{ t("settings.titleMaskEditorDesc") }}</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <p v-if="titleMask.rules.length === 0" class="field-hint">{{ t("settings.titleMaskEmpty") }}</p>
+          <div class="rule-scroll">
+            <div v-for="(rule, index) in titleMask.rules" :key="rule.id" class="title-mask-rule">
+              <select v-model="rule.match_type" class="text-input tm-match" :title="t('settings.titleMaskMatchLabel')">
+                <option value="contains">{{ t("settings.titleMaskMatchContains") }}</option>
+                <option value="equals">{{ t("settings.titleMaskMatchEquals") }}</option>
+                <option value="prefix">{{ t("settings.titleMaskMatchPrefix") }}</option>
+                <option value="suffix">{{ t("settings.titleMaskMatchSuffix") }}</option>
+                <option value="regex">{{ t("settings.titleMaskMatchRegex") }}</option>
+              </select>
+              <input
+                v-model="rule.pattern"
+                type="text"
+                class="text-input tm-pattern"
+                :placeholder="t('settings.titleMaskPatternPh')"
+                spellcheck="false"
+              />
+              <select v-model="rule.action" class="text-input tm-action" :title="t('settings.titleMaskActionLabel')">
+                <option value="hide">{{ t("settings.titleMaskActionHide") }}</option>
+                <option value="redact">{{ t("settings.titleMaskActionRedact") }}</option>
+              </select>
+              <label class="toggle-switch" :class="{ on: rule.enabled }" :title="t('settings.titleMaskRuleEnabled')">
+                <input type="checkbox" v-model="rule.enabled" />
+                <span class="toggle-slider" />
+              </label>
+              <button class="ghost-btn" @click="removeTitleMaskRule(index)">
+                {{ t("settings.titleMaskRemove") }}
+              </button>
+            </div>
+          </div>
+          <p class="field-hint">{{ t("settings.titleMaskPatternHint") }}</p>
+          <div class="btn-row">
+            <button class="ghost-btn" @click="addTitleMaskRule">
+              {{ t("settings.titleMaskAdd") }}
+            </button>
+            <button class="primary-btn" :disabled="titleMaskSaving" @click="saveTitleMask">
+              {{ titleMaskSaving ? t("settings.titleMaskSaving") : t("settings.titleMaskSave") }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
+    <template v-else-if="subPage === 'reminder'">
+      <div class="setting-card">
+        <div class="card-head subpage-head">
+          <button class="subpage-back" @click="closeSubPage"><span class="arrow">←</span> {{ t("rules.backToSettings") }}</button>
+          <div class="head-text">
+            <h3>{{ t("settings.reminderTitle") }}</h3>
+            <p>{{ t("settings.reminderEditorDesc") }}</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <p v-if="reminderConfig.rules.length === 0" class="field-hint">{{ t("settings.reminderEmpty") }}</p>
+          <div class="rule-scroll">
+            <div v-for="(rule, index) in reminderConfig.rules" :key="rule.id" class="reminder-rule">
+              <select
+                v-model="rule.kind"
+                class="text-input rm-kind"
+                :title="t('settings.reminderKindLabel')"
+                @change="onReminderKindChange(rule)"
+              >
+                <option value="daily_total_limit">{{ t("settings.reminderKindDailyTotal") }}</option>
+                <option value="app_daily_limit">{{ t("settings.reminderKindAppDaily") }}</option>
+                <option value="continuous_limit">{{ t("settings.reminderKindContinuous") }}</option>
+              </select>
+              <template v-if="rule.kind === 'app_daily_limit'">
+                <select v-model="rule.process_name" class="text-input rm-app" :title="t('settings.reminderAppLabel')">
+                  <option value="" disabled>{{ t("settings.reminderAppPlaceholder") }}</option>
+                  <option v-for="a in reminderAppOptions(rule)" :key="a.process_name" :value="a.process_name">
+                    {{ a.app_name }}
+                  </option>
+                </select>
+              </template>
+              <label class="rm-minutes-wrap">
+                <input
+                  v-model.number="rule.minutes"
+                  type="number"
+                  min="1"
+                  max="1440"
+                  class="text-input rm-minutes"
+                  :title="t('settings.reminderMinutesLabel')"
+                />
+                <span class="rm-unit">{{ t("settings.reminderMinutesUnit") }}</span>
+              </label>
+              <template v-if="rule.kind === 'continuous_limit'">
+                <label class="rm-minutes-wrap" :title="t('settings.reminderBreakResetHint')">
+                  <span class="rm-unit">{{ t("settings.reminderBreakResetLabel") }}</span>
+                  <input
+                    v-model.number="rule.break_reset_minutes"
+                    type="number"
+                    min="1"
+                    max="120"
+                    class="text-input rm-minutes"
+                  />
+                </label>
+              </template>
+              <label class="toggle-switch" :class="{ on: rule.enabled }" :title="t('settings.reminderRuleEnabled')">
+                <input type="checkbox" v-model="rule.enabled" />
+                <span class="toggle-slider" />
+              </label>
+              <button class="ghost-btn" @click="removeReminderRule(index)">
+                {{ t("settings.reminderRemove") }}
+              </button>
+            </div>
+          </div>
+          <p v-if="reminderConfig.rules.some((r) => r.kind === 'continuous_limit')" class="field-hint">
+            {{ t("settings.reminderBreakResetHint") }}
+          </p>
+          <div class="btn-row">
+            <button class="ghost-btn" @click="addReminderRule">{{ t("settings.reminderAdd") }}</button>
+            <button class="primary-btn" :disabled="reminderSaving" @click="saveReminder">
+              {{ reminderSaving ? t("settings.reminderSaving") : t("settings.reminderSave") }}
+            </button>
+            <button class="ghost-btn" :disabled="reminderTesting" @click="sendTestReminder">
+              {{ reminderTesting ? t("settings.reminderTesting") : t("settings.reminderTest") }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
     <template v-else>
     <!-- ============ 顶部品牌色横条 + 标题 ============ -->
     <div class="settings-header">
@@ -125,7 +265,7 @@
       </div>
     </div>
 
-    <!-- ============ 分类规则：只放入口，管理在独立子页 ============ -->
+    <!-- ============ 分类规则：应用归类（子页管理）+ 窗口标题脱敏（v1.3.0 合并板块） ============ -->
     <div class="setting-card">
       <div class="card-head">
         <div class="head-icon icon-orange">
@@ -137,9 +277,34 @@
         </div>
       </div>
       <div class="card-body">
-        <div class="form-row row between">
-          <span class="field-hint">{{ t("settings.rulesCount", { n: ruleTotal }) }}</span>
-          <button class="ghost-btn" @click="openRules">{{ t("settings.rulesManage") }}</button>
+        <!-- 应用归类：只放入口，管理在独立子页 -->
+        <div class="sub-zone">
+          <h4><AppIcon name="tool" :size="14" /> {{ t("settings.rulesCategorySub") }}</h4>
+          <div class="form-row row between">
+            <span class="field-hint">{{ t("settings.rulesCount", { n: ruleTotal }) }}</span>
+            <button class="ghost-btn" @click="openRules">{{ t("settings.rulesManage") }}</button>
+          </div>
+        </div>
+        <!-- 窗口标题脱敏：主卡只留开关与入口，规则编辑在二级页（避免无限拉长） -->
+        <div class="sub-zone">
+          <h4><AppIcon name="lock" :size="14" /> {{ t("settings.titleMaskTitle") }}</h4>
+          <div class="form-row row between">
+            <label>
+              {{ t("settings.titleMaskEnabled") }}
+              <Tooltip :content="t('settings.titleMaskScopeHint')" />
+            </label>
+            <label class="toggle-switch" :class="{ on: titleMask.enabled }">
+              <input type="checkbox" :checked="titleMask.enabled" @change="onTitleMaskToggle($event)" />
+              <span class="toggle-slider" />
+              <span class="toggle-state">
+                {{ titleMask.enabled ? t("settings.statusBarOn") : t("settings.statusBarOff") }}
+              </span>
+            </label>
+          </div>
+          <div class="form-row row between">
+            <span class="field-hint">{{ t("settings.titleMaskCount", { n: titleMask.rules.length }) }}</span>
+            <button class="ghost-btn" @click="openSubPage('titleMask')">{{ t("settings.rulesManage") }}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -200,9 +365,12 @@
         </div>
       </div>
       <div class="card-body">
-        <!-- 总开关：启用状态栏 -->
+        <!-- 总开关：启用状态栏（v1.3.0：冗长提示改「?」详情，排版与其他板块统一） -->
         <div class="form-row row between">
-          <label>{{ t("settings.statusBarEnabled") }}</label>
+          <label>
+            {{ t("settings.statusBarEnabled") }}
+            <Tooltip :content="t('settings.statusBarHint')" />
+          </label>
           <label class="toggle-switch" :class="{ on: statusBarConfig.enabled }">
             <input
               type="checkbox"
@@ -250,13 +418,15 @@
             />
           </div>
           <div class="form-row">
-            <label>{{ t("settings.diskScope") }}</label>
+            <label>
+              {{ t("settings.diskScope") }}
+              <Tooltip :content="t('settings.diskScopeHint')" />
+            </label>
             <select v-model="diskMode" class="text-input" :disabled="statusBarChildrenDisabled">
               <option value="system">{{ t("settings.diskScopeSystem") }}</option>
               <option value="all">{{ t("settings.diskScopeAll") }}</option>
               <option v-for="v in diskVolumes" :key="v.mount" :value="v.mount">{{ v.mount }}</option>
             </select>
-            <p class="field-hint">{{ t("settings.diskScopeHint") }}</p>
           </div>
           <div class="form-row row between">
             <label>{{ t("settings.statusBarShowNet") }}</label>
@@ -268,12 +438,14 @@
               @change="onStatusBarItem($event, 'show_net')"
             />
           </div>
-          <p class="field-hint">{{ t("settings.statusBarHint") }}</p>
 
           <!-- v0.7.6：悬浮指标条（2026-09-10 起受「启用状态栏」总开关统管，随子项一并置灰；
                可拖拽，全屏自动隐藏。旧设计「独立于总开关」作废——死开关体验，见 CHANGELOG） -->
           <div class="form-row row between">
-            <label>{{ t("settings.statusBarFloat") }}</label>
+            <label>
+              {{ t("settings.statusBarFloat") }}
+              <Tooltip :content="t('settings.statusBarFloatHint')" />
+            </label>
             <input
               type="checkbox"
               class="check-input"
@@ -282,7 +454,6 @@
               @change="onStatusBarItem($event, 'float_enabled')"
             />
           </div>
-          <p class="field-hint platform-note">{{ t("settings.statusBarFloatHint") }}</p>
 
           <!-- v1.2.2（2026-10-21）：液态玻璃外观。
                受三重门控：① 总开关启用；② 浮窗本身开启（玻璃只作用于浮窗）；
@@ -290,7 +461,10 @@
                开关值随正式配置一起提交，Rust 侧 set_status_bar_config 检测到翻转后
                会立刻重新应用/清除材质并同步窗口高度，无需额外 IPC。 -->
           <div class="form-row row between">
-            <label>{{ t("settings.statusBarGlass") }}</label>
+            <label>
+              {{ t("settings.statusBarGlass") }}
+              <Tooltip :content="glassHint" />
+            </label>
             <input
               type="checkbox"
               class="check-input"
@@ -300,23 +474,21 @@
               @change="onStatusBarItem($event, 'float_glass')"
             />
           </div>
-          <p class="field-hint platform-note">
-            {{ glassShortHint }}
-            <Tooltip v-if="glassSupported" :content="glassHint" />
-          </p>
         </div>
 
         <!-- 质量探测与公网信息查询分别 opt-in；保存时提交同一份权威双字段快照。 -->
         <div class="sub-zone network-probe-settings">
           <div class="form-row row between">
-            <label>{{ t("settings.networkProbeEnabled") }}</label>
+            <label>
+              {{ t("settings.networkProbeEnabled") }}
+              <Tooltip :content="networkProbeHintText" />
+            </label>
             <label class="toggle-switch" :class="{ on: networkProbeConfig.enabled }">
               <input
                 type="checkbox"
                 :checked="networkProbeConfig.enabled"
                 :disabled="!networkProbeLoaded || networkProbeSaving"
                 :aria-label="t('settings.networkProbeEnabled')"
-                aria-describedby="network-probe-hint"
                 @change="onNetworkProbeToggle($event, 'enabled')"
               />
               <span class="toggle-slider" />
@@ -325,20 +497,18 @@
               </span>
             </label>
           </div>
-          <p id="network-probe-hint" class="field-hint">
-            {{ networkProbeLoadFailed ? networkProbeHintText : t("settings.networkProbeShort") }}
-            <Tooltip :content="t('settings.networkProbeHint')" />
-          </p>
 
           <div class="form-row row between network-public-ip-row">
-            <label>{{ t("settings.networkPublicIpEnabled") }}</label>
+            <label>
+              {{ t("settings.networkPublicIpEnabled") }}
+              <Tooltip :content="t('settings.networkPublicIpHint')" />
+            </label>
             <label class="toggle-switch" :class="{ on: networkProbeConfig.public_ip_enabled }">
               <input
                 type="checkbox"
                 :checked="networkProbeConfig.public_ip_enabled"
                 :disabled="!networkProbeLoaded || networkProbeSaving"
                 :aria-label="t('settings.networkPublicIpEnabled')"
-                aria-describedby="network-public-ip-hint"
                 @change="onNetworkProbeToggle($event, 'public_ip_enabled')"
               />
               <span class="toggle-slider" />
@@ -347,10 +517,6 @@
               </span>
             </label>
           </div>
-          <p id="network-public-ip-hint" class="field-hint network-public-ip-hint">
-            {{ t("settings.networkPublicIpShort") }}
-            <Tooltip :content="t('settings.networkPublicIpHint')" />
-          </p>
         </div>
       </div>
     </div>
@@ -757,6 +923,13 @@
           <button class="ghost-btn" @click="onExport">
             <AppIcon name="download" :size="14" /> {{ t("settings.export") }}
           </button>
+          <!-- v1.3.0（P7-D）：CSV 导出，本地生成；JSON 备份/导入格式不变 -->
+          <button class="ghost-btn" @click="onExportCsv('sessions')">
+            <AppIcon name="download" :size="14" /> {{ t("settings.exportCsvSessions") }}
+          </button>
+          <button class="ghost-btn" @click="onExportCsv('daily')">
+            <AppIcon name="download" :size="14" /> {{ t("settings.exportCsvDaily") }}
+          </button>
           <button class="ghost-btn" @click="pickImport">
             <AppIcon name="upload" :size="14" /> {{ t("settings.import") }}
           </button>
@@ -771,8 +944,11 @@
 
         <!-- v0.7.2 本地自动备份（参考微信桌面版：本地落盘 JSON，用户自行拷到云盘即"云备份"） -->
         <div class="sub-zone">
-          <h4><AppIcon name="clock" :size="14" /> {{ t("settings.autoBackup") }}</h4>
-          <p class="field-hint" v-html="t('settings.autoBackupDesc')" />
+          <h4>
+            <AppIcon name="clock" :size="14" />
+            {{ t("settings.autoBackup") }}
+            <Tooltip :content="t('settings.autoBackupDesc')" />
+          </h4>
           <div class="form-row row">
             <label>{{ t("settings.autoBackupOn") }}</label>
             <label class="toggle-switch" :class="{ on: backupConfig.enabled }">
@@ -789,7 +965,10 @@
           </div>
 
           <div class="form-row">
-            <label>{{ t("settings.backupPath") }}</label>
+            <label>
+              {{ t("settings.backupPath") }}
+              <Tooltip :content="t('settings.backupPathHint')" />
+            </label>
             <div class="path-row">
               <input
                 v-model="backupConfig.path"
@@ -802,11 +981,13 @@
                 <AppIcon name="folder" :size="14" /> {{ t("settings.chooseFolder") }}
               </button>
             </div>
-            <p class="field-hint" v-html="t('settings.backupPathHint')" />
           </div>
 
           <div class="form-row">
-            <label>{{ t("settings.backupKeep") }}</label>
+            <label>
+              {{ t("settings.backupKeep") }}
+              <Tooltip :content="t('settings.backupKeepHint')" />
+            </label>
             <input
               v-model.number="backupConfig.keep_days"
               type="number"
@@ -815,7 +996,6 @@
               class="text-input narrow"
               @change="onBackupKeepDays"
             />
-            <p class="field-hint" v-html="t('settings.backupKeepHint')" />
           </div>
 
           <div class="form-row row between">
@@ -831,8 +1011,11 @@
         </div>
 
         <div class="sub-zone">
-          <h4><AppIcon name="tool" :size="14" /> {{ t("settings.diag") }}</h4>
-          <p class="field-hint" v-html="t('settings.diagHint')" />
+          <h4>
+            <AppIcon name="tool" :size="14" />
+            {{ t("settings.diag") }}
+            <Tooltip :content="t('settings.diagHint')" />
+          </h4>
           <p class="field-hint" v-if="logSize !== null" v-html="t('settings.logSize', { size: formatBytes(logSize) })" />
           <div class="btn-row">
             <button class="ghost-btn" @click="exportLogs">
@@ -849,87 +1032,46 @@
       </div>
     </div>
 
-    <!-- ============ 桌宠（开关 + 操作 + 皮肤 + 编辑器）============ -->
-    <div class="setting-card pet-card">
+    <!-- ============ v1.3.0（P7-B）：窗口标题脱敏 ============ -->
+    <!-- ============ v1.3.0（P7-C）：使用提醒 ============ -->
+    <!-- 窗口标题脱敏已并入上方「分类规则」板块（v1.3.0 UI 整理） -->
+
+    <!-- 三类规则：每日总时长上限 / 单应用每日上限 / 连续使用休息；同一规则同一天只提醒一次 -->
+    <div class="setting-card">
       <div class="card-head">
-        <div class="head-icon icon-pink">
-          <AppIcon name="paw" :size="20" />
+        <div class="head-icon icon-orange">
+          <AppIcon name="clock" :size="20" />
         </div>
         <div class="head-text">
-          <h3>{{ t("pet.settings.title") }}</h3>
-          <p>{{ t("pet.settings.enabledDesc") }}</p>
+          <h3>{{ t("settings.reminderTitle") }}</h3>
+          <p>{{ t("settings.reminderDesc") }}</p>
         </div>
       </div>
       <div class="card-body">
-        <div class="form-row row">
-          <label>{{ t("pet.settings.enabled") }}</label>
-          <label class="toggle-switch" :class="{ on: petStore.enabled }">
-            <input
-              type="checkbox"
-              :checked="petStore.enabled"
-              @change="onTogglePet(($event.target as HTMLInputElement).checked)"
-            />
+        <div class="form-row row between">
+          <label>
+            {{ t("settings.reminderEnabled") }}
+            <Tooltip :content="t('settings.reminderPlatformHint')" />
+          </label>
+          <label class="toggle-switch" :class="{ on: reminderConfig.enabled }">
+            <input type="checkbox" :checked="reminderConfig.enabled" @change="onReminderToggle($event)" />
             <span class="toggle-slider" />
             <span class="toggle-state">
-              {{ petStore.enabled ? t("pet.settings.on") : t("pet.settings.off") }}
+              {{ reminderConfig.enabled ? t("settings.statusBarOn") : t("settings.statusBarOff") }}
             </span>
           </label>
         </div>
 
-        <div class="btn-row" v-if="petStore.enabled">
-          <button class="ghost-btn" @click="onShowPet">
-            <AppIcon name="eye" :size="14" /> {{ t("pet.settings.open") }}
-          </button>
-          <button class="ghost-btn" @click="onHidePet">
-            <AppIcon name="eyeOff" :size="14" /> {{ t("pet.settings.close") }}
-          </button>
-          <button class="ghost-btn" @click="onResetPetPos">
-            <AppIcon name="rotateCcw" :size="14" /> {{ t("pet.settings.resetPos") }}
-          </button>
-        </div>
-
-        <!-- 皮肤 -->
+        <!-- 规则编辑在二级页（避免无限添加拉长设置页） -->
         <div class="sub-zone">
-          <h4><AppIcon name="sparkles" :size="14" /> {{ t("pet.settings.skinTitle") }}</h4>
-          <p class="field-hint">{{ t("pet.settings.skinDesc") }}</p>
-          <div class="pet-skin-grid">
-            <button
-              v-for="s in skinList"
-              :key="s.id"
-              type="button"
-              class="pet-skin-tile"
-              :class="{ 'is-active': s.id === activeSkinId }"
-              :aria-pressed="s.id === activeSkinId"
-              @click="pickSkin(s.id)"
-            >
-              <div class="pet-skin-head">
-                <!-- v1.2.2: emoji（🎁/🐾）统一替换为 AppIcon 矢量图标；描述文案走 i18n（pet.skins.<id>.desc），英文模式不再显示中文 -->
-                <AppIcon
-                  :name="skinIcon(s.id)"
-                  :size="18"
-                  class="pet-skin-icon"
-                  :aria-hidden="true"
-                />
-                <span class="pet-skin-name">{{ s.name }}</span>
-              </div>
-              <div class="pet-skin-desc">{{ skinDesc(s) }}</div>
-            </button>
+          <h4><AppIcon name="clock" :size="14" /> {{ t("settings.reminderRules") }}</h4>
+          <div class="form-row row between">
+            <span class="field-hint">{{ t("settings.reminderCount", { n: reminderConfig.rules.length }) }}</span>
+            <button class="ghost-btn" @click="openSubPage('reminder')">{{ t("settings.rulesManage") }}</button>
           </div>
-        </div>
-
-        <div class="card-actions" v-if="petStore.enabled">
-          <button class="ghost-btn" @click="showEditor = true">
-            <AppIcon name="penTool" :size="14" />
-            {{ t("pet.settings.editor") }}
-          </button>
         </div>
       </div>
     </div>
-
-    <!-- 桌宠编辑器（Teleport 到 body，避免被 card 裁剪） -->
-    <Teleport to="body">
-      <PetSpriteEditor :visible="showEditor" @close="showEditor = false" />
-    </Teleport>
 
     <!-- ============ 检查更新 ============ -->
     <div class="setting-card">
@@ -1071,7 +1213,7 @@
     <Modal
       v-model="exportDialogOpen"
       type="info"
-      :title="t('settings.exportedBackup')"
+      :title="exportDialogTitle || t('settings.exportedBackup')"
       :message="t('settings.exportedMsg', { path: exportPath })"
       :confirm-text="t('common.confirm')"
       cancel-text=""
@@ -1165,7 +1307,7 @@
 //   1. 语言 radio 改成"胶囊式"组件（截图风格），仍走 i18n.setLocale
 //   2. 设备 ID 抽出独立卡片，仅"复制"按钮（截图里的"重置"按钮非原功能，移除避免调用未注册的 reset_device_id）
 //   3. 备份与诊断合并到一张卡（"数据库"图标）
-//   4. 桌宠卡含 开关 / 操作按钮 / 皮肤 / 编辑器入口
+//   4. 桌宠卡（开关 / 操作按钮 / 皮肤 / 编辑器入口）—— 已于 v1.2.17 随桌宠功能下线移除
 //   5. 危险区改为独立卡片，警示色
 //
 // ── 修改历史 ────────────────────────────────────────────────
@@ -1201,7 +1343,7 @@ import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue"
 import { useI18n } from "vue-i18n";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import Modal from "../components/Modal.vue";
 import AppIcon from "../components/AppIcon.vue";
@@ -1227,18 +1369,15 @@ import type {
   OcrEngineKind,
   FloatGlassTier,
   KeyboardConfigOut,
+  TitleMaskConfig,
+  ReminderConfig,
+  ReminderRule,
 } from "../types";
 import { formatDuration } from "../utils/format";
-import { petStore } from "../pet/stores/petStore";
-import PetSpriteEditor from "../pet/components/PetSpriteEditor.vue";
-import { skinRegistry } from "../pet/skins/registry";
-import "../pet/skins";
 import { log } from "@/lib/logger";
 
 const { t } = useI18n();
 
-// 桌宠编辑器显示状态
-const showEditor = ref(false);
 const rulesOpen = ref(false);
 const ruleTotal = ref(0);
 async function loadRuleTotal(): Promise<void> {
@@ -1257,6 +1396,17 @@ function openRules(): void {
 async function closeRules(): Promise<void> {
   rulesOpen.value = false;
   await loadRuleTotal();
+}
+
+// ── v1.3.0：规则二级编辑页（标题脱敏 / 使用提醒）──
+// 与「应用归类」子页同模式：主卡只留开关 + 计数 + 入口，规则列表在独立页内限高滚动，
+// 避免无限添加规则把设置页拉长。返回设置时无需额外刷新（配置都在本组件内存中）。
+const subPage = ref<"" | "titleMask" | "reminder">("");
+function openSubPage(page: "titleMask" | "reminder"): void {
+  subPage.value = page;
+}
+function closeSubPage(): void {
+  subPage.value = "";
 }
 
 const keyboardConfig = ref<KeyboardConfigOut>({ enabled: false, status: "unsupported", reason: null });
@@ -1318,33 +1468,250 @@ function confirmClearKeyboard(): void {
   );
 }
 
-// v0.6.2-beta.2：皮肤选择器
-const skinList = computed(() => skinRegistry.list());
-const activeSkinId = computed(() => skinRegistry.active().id);
-function pickSkin(id: string): void {
-  skinRegistry.setActive(id);
+// ============ v1.3.0（P7-B）：窗口标题脱敏 ============
+// 口径：只对开启后新保存的会话 / 实时返回 / 今后导入生效，历史记录保持原样（不提供回填入口）。
+const titleMask = ref<TitleMaskConfig>({ enabled: false, rules: [] });
+const titleMaskSaving = ref(false);
+
+/** 前端生成规则唯一 id（后端只透传不解析） */
+function newTitleMaskRuleId(): string {
+  return `tm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * v1.2.2：皮肤卡片图标（替代 emoji 🎁/🐾）。
- * manifest 未声明 icon 字段，这里按 id 映射；新皮肤默认给 paw。
- */
-function skinIcon(id: string): string {
-  return id === 'popmart-3d' ? 'gift' : 'paw';
+async function loadTitleMaskConfig(): Promise<void> {
+  try {
+    const loaded = await tracker.getTitleMaskConfig();
+    titleMask.value = {
+      enabled: loaded.enabled,
+      rules: loaded.rules.map((rule) => ({ ...rule })),
+    };
+  } catch (err) {
+    log.warn("[Settings] 读取窗口标题脱敏配置失败", err);
+  }
 }
 
-/**
- * v1.2.2：皮肤描述本地化 —— manifest.description 是硬编码中文，
- * 英文模式下改读 i18n（pet.skins.<id>.desc），缺 key 时回退 manifest 原文。
- * 右键菜单（PetContextMenu）的 tooltip 用同一套 key，两处文案保持一致。
- */
-function skinDesc(s: { id: string; description?: string; name: string }): string {
-  return t(`pet.skins.${s.id}.desc`, s.description ?? s.name);
+function onTitleMaskToggle(event: Event): void {
+  titleMask.value.enabled = (event.target as HTMLInputElement).checked;
 }
 
-// v0.6.2-beta.3：跨窗口皮肤同步
-let unlistenSkin: (() => void) | null = null;
-let unlistenPetEnabled: (() => void) | null = null;
+// v1.3.0：二级编辑页限高滚动容器——新增规则后自动滚到新行（否则看起来像没反应）
+function scrollRuleListToNewRow(): void {
+  void nextTick(() => {
+    const sc = document.querySelector<HTMLElement>(".rule-scroll");
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  });
+}
+
+function addTitleMaskRule(): void {
+  titleMask.value.rules.push({
+    id: newTitleMaskRuleId(),
+    match_type: "contains",
+    pattern: "",
+    action: "hide",
+    enabled: true,
+  });
+  scrollRuleListToNewRow();
+}
+
+function removeTitleMaskRule(index: number): void {
+  titleMask.value.rules.splice(index, 1);
+}
+
+async function saveTitleMask(): Promise<void> {
+  if (titleMaskSaving.value) return;
+  // 空匹配值先在本地拦下（提示带规则序号）；正则等其余校验以 Rust validate 为准
+  const emptyIndex = titleMask.value.rules.findIndex((rule) => !rule.pattern.trim());
+  if (emptyIndex >= 0) {
+    showAlert(
+      "warn",
+      t("settings.titleMaskTitle"),
+      t("settings.titleMaskEmptyPattern", { n: emptyIndex + 1 }),
+    );
+    return;
+  }
+  titleMaskSaving.value = true;
+  try {
+    const payload: TitleMaskConfig = {
+      enabled: titleMask.value.enabled,
+      rules: titleMask.value.rules.map((rule) => ({
+        id: rule.id || newTitleMaskRuleId(),
+        match_type: rule.match_type,
+        pattern: rule.pattern,
+        action: rule.action,
+        enabled: rule.enabled,
+      })),
+    };
+    await tracker.setTitleMaskConfig(payload);
+    // 用提交口径回写本地（补齐空 id），与持久化保持一致
+    titleMask.value = payload;
+    showAlert("info", t("settings.titleMaskTitle"), t("settings.titleMaskSaved"));
+  } catch (err) {
+    // 校验失败保持表单不丢，用户改完可再保存
+    log.error("[Settings] 保存窗口标题脱敏配置失败", err);
+    showAlert(
+      "warn",
+      t("settings.titleMaskTitle"),
+      err instanceof Error ? err.message : String(err),
+    );
+  } finally {
+    titleMaskSaving.value = false;
+  }
+}
+
+// ============ v1.3.0（P7-C）：使用提醒 ============
+// 三类规则：每日总时长上限 / 单应用每日上限 / 连续使用休息；同一规则同一天只提醒一次。
+const reminderConfig = ref<ReminderConfig>({ enabled: false, rules: [] });
+const reminderSaving = ref(false);
+const reminderTesting = ref(false);
+// 应用列表（复用 get_app_ranking，不新增 IPC）：只存 process_name + 展示名
+const reminderApps = ref<Array<{ process_name: string; app_name: string }>>([]);
+
+function newReminderRuleId(): string {
+  return `rm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function localTodayStr(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+async function loadReminderConfig(): Promise<void> {
+  try {
+    const loaded = await tracker.getReminderConfig();
+    reminderConfig.value = {
+      enabled: loaded.enabled,
+      rules: loaded.rules.map((rule) => ({ ...rule })),
+    };
+  } catch (err) {
+    log.warn("[Settings] 读取使用提醒配置失败", err);
+  }
+  // 应用列表：近 30 天排行去重（用于「单应用每日上限」的应用选择器）
+  try {
+    const ranking = await tracker.ranking(30, localTodayStr());
+    const seen = new Set<string>();
+    const list: Array<{ process_name: string; app_name: string }> = [];
+    for (const app of ranking) {
+      if (!app.process_name || seen.has(app.process_name)) continue;
+      seen.add(app.process_name);
+      list.push({ process_name: app.process_name, app_name: app.app_name });
+    }
+    reminderApps.value = list;
+  } catch (err) {
+    log.warn("[Settings] 读取应用列表失败（使用提醒）", err);
+  }
+}
+
+/** 规则行的应用下拉选项：已保存但近 30 天未出现的进程也要能回显（否则选项丢失显示为空） */
+function reminderAppOptions(rule: ReminderRule): Array<{ process_name: string; app_name: string }> {
+  const proc = (rule.process_name ?? "").trim();
+  if (!proc || reminderApps.value.some((a) => a.process_name === proc)) {
+    return reminderApps.value;
+  }
+  return [{ process_name: proc, app_name: proc }, ...reminderApps.value];
+}
+
+function onReminderToggle(event: Event): void {
+  reminderConfig.value.enabled = (event.target as HTMLInputElement).checked;
+}
+
+function addReminderRule(): void {
+  reminderConfig.value.rules.push({
+    id: newReminderRuleId(),
+    kind: "daily_total_limit",
+    enabled: true,
+    minutes: 60,
+    process_name: null,
+    break_reset_minutes: null,
+  });
+  scrollRuleListToNewRow();
+}
+
+function removeReminderRule(index: number): void {
+  reminderConfig.value.rules.splice(index, 1);
+}
+
+/** 切换规则类型时补默认值：单应用默认选第一个应用；连续使用默认 5 分钟休息重置 */
+function onReminderKindChange(rule: ReminderRule): void {
+  if (rule.kind === "app_daily_limit" && !(rule.process_name ?? "").trim()) {
+    rule.process_name = reminderApps.value[0]?.process_name ?? "";
+  }
+  if (rule.kind === "continuous_limit" && !rule.break_reset_minutes) {
+    rule.break_reset_minutes = 5;
+  }
+}
+
+async function saveReminder(): Promise<void> {
+  if (reminderSaving.value) return;
+  // 本地先拦明显非法值（带规则序号）；其余校验以 Rust validate 为准
+  for (let i = 0; i < reminderConfig.value.rules.length; i++) {
+    const rule = reminderConfig.value.rules[i];
+    const n = i + 1;
+    if (!Number.isFinite(rule.minutes) || Math.round(rule.minutes) < 1) {
+      showAlert("warn", t("settings.reminderTitle"), t("settings.reminderMinutesInvalid", { n }));
+      return;
+    }
+    if (rule.kind === "app_daily_limit" && !(rule.process_name ?? "").trim()) {
+      showAlert("warn", t("settings.reminderTitle"), t("settings.reminderAppMissing", { n }));
+      return;
+    }
+    if (rule.kind === "continuous_limit" && Math.round(rule.break_reset_minutes ?? 5) < 1) {
+      showAlert("warn", t("settings.reminderTitle"), t("settings.reminderBreakInvalid", { n }));
+      return;
+    }
+  }
+  reminderSaving.value = true;
+  try {
+    const payload: ReminderConfig = {
+      enabled: reminderConfig.value.enabled,
+      rules: reminderConfig.value.rules.map((rule) => ({
+        id: rule.id || newReminderRuleId(),
+        kind: rule.kind,
+        enabled: rule.enabled,
+        minutes: Math.round(Number(rule.minutes) || 0),
+        process_name:
+          rule.kind === "app_daily_limit" ? (rule.process_name ?? "").trim() || null : null,
+        break_reset_minutes:
+          rule.kind === "continuous_limit" ? Math.round(Number(rule.break_reset_minutes) || 5) : null,
+      })),
+    };
+    await tracker.setReminderConfig(payload);
+    reminderConfig.value = payload;
+    showAlert("info", t("settings.reminderTitle"), t("settings.reminderSaved"));
+  } catch (err) {
+    // 校验失败保留表单不丢，用户改完可再保存
+    log.error("[Settings] 保存使用提醒配置失败", err);
+    showAlert(
+      "warn",
+      t("settings.reminderTitle"),
+      err instanceof Error ? err.message : String(err),
+    );
+  } finally {
+    reminderSaving.value = false;
+  }
+}
+
+/** 发送测试提醒：成功提示已发送；失败弹应用内提示并附平台说明（不隐藏平台差异） */
+async function sendTestReminder(): Promise<void> {
+  if (reminderTesting.value) return;
+  reminderTesting.value = true;
+  try {
+    await tracker.showReminderNotification(t("reminder.testTitle"), t("reminder.testBody"));
+    showAlert("info", t("settings.reminderTitle"), t("settings.reminderTestSent"));
+  } catch (err) {
+    log.warn("[Settings] 发送测试提醒失败", err);
+    const detail = err instanceof Error ? err.message : String(err);
+    showAlert(
+      "warn",
+      t("settings.reminderTitle"),
+      `${t("settings.reminderTestFailed")} ${t("settings.reminderPlatformHint")}（${detail}）`,
+    );
+  } finally {
+    reminderTesting.value = false;
+  }
+}
+
 // v0.7.6（2026-09-10）：托盘右键快捷开关 ↔ 设置页双向同步
 let unlistenStatusBarCfg: (() => void) | null = null;
 // v0.9.2：截图完成 → 刷新历史列表（注销函数需保存，防监听器泄漏）
@@ -1357,14 +1724,17 @@ let unlistenShotDone: (() => void) | null = null;
 // 用 disposed 标记把「回来后才发现已经卸载」的注销函数立刻补调用掉。
 let disposed = false;
 // 单一 onMounted 汇聚全部初始化（v1.1.1 合并，原分散在 4 处）：
-// ① 跨窗口事件监听（桌宠皮肤/开关、托盘状态栏勾选）
+// ① 跨窗口事件监听（托盘状态栏勾选）
 // ② 截图配置 + 取字引擎 + 截图历史 + screenshot-done 监听
 // ③ 版本 + 通用设置 + 备份配置 + 状态栏配置
 // ④ 日志大小
 onMounted(async () => {
-  void petStore.init();
   void loadRuleTotal();
   void loadKeyboardConfig();
+  // v1.3.0（P7-B）：窗口标题脱敏配置（读取失败按默认关闭，不阻塞页面）
+  void loadTitleMaskConfig();
+  // v1.3.0（P7-C）：使用提醒配置 + 应用列表（读取失败按默认关闭，不阻塞页面）
+  void loadReminderConfig();
   // v1.2.11：先问后端本平台能否应用内升级，决定「发现新版本」时给「一键升级」还是「去下载」。
   // 故意**不**在失败时抛错：这只是决定 UI 形态，拿不到就当不支持（退回浏览器下载）。
   try {
@@ -1374,24 +1744,6 @@ onMounted(async () => {
     nativeUpdate.value = false;
   }
   if (isTauri) {
-    try {
-      const un = await listen("pet-skin-changed", () => {
-        skinRegistry.reloadActive();
-      });
-      if (disposed) un();
-      else unlistenSkin = un;
-    } catch (e) {
-      log.error("[Settings] 监听 pet-skin-changed 失败", e);
-    }
-    try {
-      const un = await listen("pet-enabled-changed", () => {
-        petStore.reload();
-      });
-      if (disposed) un();
-      else unlistenPetEnabled = un;
-    } catch (e) {
-      log.error("[Settings] 监听 pet-enabled-changed 失败", e);
-    }
     // 托盘菜单勾选后后端 emit 此事件，设置页卡片即时反映（避免两处状态不一致）
     // v1.2.7：仍要保留「用户刚改、尚在提交中」的差量 —— 托盘事件可能在用户点击
     // 之后、IPC 返回之前到达，此时整体覆盖会把乐观更新的值冲掉（同上 lost update）。
@@ -1425,8 +1777,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   // 先置位：此后任何还在 await 中的 listen 返回时会被立刻补注销（见 disposed 说明）
   disposed = true;
-  if (unlistenSkin) unlistenSkin();
-  if (unlistenPetEnabled) unlistenPetEnabled();
   if (unlistenStatusBarCfg) unlistenStatusBarCfg();
   if (unlistenShotDone) unlistenShotDone();
 });
@@ -1434,60 +1784,6 @@ onBeforeUnmount(() => {
 // 语言切换
 function onLangChange(e: Event) {
   setLocale((e.target as HTMLInputElement).value as Locale);
-}
-
-// 桌宠控制
-async function onTogglePet(checked: boolean) {
-  petStore.setEnabled(checked);
-  if (checked) {
-    invoke("create_pet_window")
-      .then(() => {
-        const pos = petStore.position;
-        // clamp: 位置来自 localStorage（可能是拔掉副屏/换机器前的绝对坐标），
-        // 交给 Rust 侧做一次离屏判定，屏外则回落主屏右下角（v1.2.12 整改 1.3，
-        // 与 v1.2.1 修 float 同一根因，当时 pet 漏了）
-        return invoke("move_pet_window", { x: pos.x, y: pos.y, clamp: true });
-      })
-      .then(() => invoke("show_pet_window"))
-      .catch((err) => {
-        log.error("[pet] 切换桌宠失败", err);
-        showAlert("warn", t("common.error"), String(err));
-      });
-  } else {
-    invoke("hide_pet_window").catch((err) => {
-      log.error("[pet] 隐藏桌宠失败", err);
-    });
-  }
-}
-async function onShowPet() {
-  try {
-    await invoke("create_pet_window");
-    // v1.2.12（整改 1.3）：先按持久化坐标落位（带离屏纠偏）再 show ——
-    // 顺序反了用户会看到宠物「先在别处冒出来、再跳一下」
-    const pos = petStore.position;
-    await invoke("move_pet_window", { x: pos.x, y: pos.y, clamp: true });
-    await invoke("show_pet_window");
-  } catch (err) {
-    log.error("[pet] 显示桌宠失败", err);
-    showAlert("warn", t("common.error"), String(err));
-  }
-}
-async function onHidePet() {
-  // v0.9.0：与右键菜单「隐藏桌宠」语义统一——不仅隐藏窗口，同时关闭桌宠开关
-  // （翻转 petStore.enabled 并广播 pet-enabled-changed），确保菜单 / 设置页 / 桌宠三处开关状态一致。
-  petStore.setEnabled(false);
-  try {
-    await invoke("hide_pet_window");
-  } catch (err) {
-    log.error("[pet] 隐藏桌宠失败", err);
-  }
-}
-function onResetPetPos() {
-  const screenW = window.screen.width;
-  const screenH = window.screen.height;
-  petStore.setPosition(screenW - 200, screenH - 240);
-  const pos = petStore.position;
-  invoke("move_pet_window", { x: pos.x, y: pos.y }).catch(() => {});
 }
 
 const settings = ref<SettingsOut>({
@@ -1630,6 +1926,7 @@ async function onBackupNow() {
   try {
     const res = await tracker.runBackupNow();
     exportPath.value = res.path;
+    exportDialogTitle.value = t("settings.exportedBackup");
     exportDialogOpen.value = true;
   } catch (err) {
     showAlert("warn", t("settings.exportFailed"), t("settings.exportFailedMsg", { err: err instanceof Error ? err.message : String(err) }));
@@ -1715,6 +2012,8 @@ function onAlertConfirm() {
 
 // ============ 导出/按设备清理 ============
 const exportDialogOpen = ref(false);
+// v1.3.0：导出结果弹窗标题（备份 / 自动备份 / CSV 共用同一个弹窗）
+const exportDialogTitle = ref("");
 
 // ============ v0.7.6：状态栏配置（总开关 + 子项）============
 // v0.7.7（2026-09-10）：内存与磁盘采样已补齐三平台，不再按平台禁用子项
@@ -1817,10 +2116,6 @@ const glassHint = computed(() => {
   if (!glassSupported.value) return t("settings.statusBarGlassUnsupported");
   if (glassTier.value === "acrylic") return t("settings.statusBarGlassWindows");
   return t("settings.statusBarGlassHint");
-});
-const glassShortHint = computed(() => {
-  if (!glassSupported.value) return t("settings.statusBarGlassUnsupported");
-  return t(glassTier.value === "acrylic" ? "settings.statusBarGlassShortWindows" : "settings.statusBarGlassShortSystem");
 });
 
 // ── v1.2.7：修「进设置页立刻点状态栏开关，会被晚到的加载覆盖」──
@@ -2863,9 +3158,26 @@ async function onExport() {
   try {
     const res = await tracker.exportAll();
     exportPath.value = res.path;
+    exportDialogTitle.value = t("settings.exportedBackup");
     exportDialogOpen.value = true;
   } catch (e) {
     log.error("导出失败", e);
+    showAlert("warn", t("settings.exportFailed"), t("settings.exportFailedMsg", { err: e instanceof Error ? e.message : String(e) }));
+  }
+}
+
+/**
+ * v1.3.0（P7-D）：导出 CSV。
+ * scope = "sessions"（会话明细）| "daily"（按天+应用聚合），与 Rust `export_csv` 一致。
+ */
+async function onExportCsv(scope: "sessions" | "daily") {
+  try {
+    const res = await tracker.exportCsv(scope);
+    exportPath.value = res.path;
+    exportDialogTitle.value = t("settings.csvExported");
+    exportDialogOpen.value = true;
+  } catch (e) {
+    log.error("导出 CSV 失败", e);
     showAlert("warn", t("settings.exportFailed"), t("settings.exportFailedMsg", { err: e instanceof Error ? e.message : String(e) }));
   }
 }
@@ -2944,11 +3256,6 @@ async function onImport(e: Event) {
   try {
     const text = await file.text();
     const n = await tracker.importData(text);
-    await petStore.init();
-    if (isTauri) {
-      await emit("pet-store-updated");
-      await emit("pet-enabled-changed");
-    }
     showAlert("info", t("settings.importSuccess"), t("settings.importedMsg", { n }));
   } catch (err) {
     log.error("导入失败", err);
@@ -3101,6 +3408,19 @@ async function onInstallUpdate() {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
 }
 
+/* 返回按钮样式统一走全局 .subpage-back（src/style.css，v1.3.0） */
+.subpage-head {
+  flex-wrap: wrap;
+}
+.rule-scroll {
+  max-height: 46vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
 /* 卡片头：图标 + 标题/副标题 */
 .card-head {
   display: flex;
@@ -3226,6 +3546,41 @@ async function onInstallUpdate() {
   box-shadow: 0 0 0 3px rgba(255, 126, 39, 0.12);
 }
 .text-input.narrow { max-width: 160px; }
+
+/* v1.3.0（P7-C）：使用提醒规则行（类型 / 目标应用 / 分钟 / 休息重置 / 启用 / 删除） */
+.reminder-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.reminder-rule .text-input { width: auto; }
+.reminder-rule .rm-kind { min-width: 150px; }
+.reminder-rule .rm-app { min-width: 150px; max-width: 200px; }
+.reminder-rule .rm-minutes { width: 78px; min-width: 0; }
+.reminder-rule .rm-minutes-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.reminder-rule .rm-unit {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* v1.3.0（P7-B）：窗口标题脱敏规则行（匹配方式 / 匹配值 / 处理方式 / 启用 / 删除） */
+.title-mask-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.title-mask-rule .text-input { width: auto; }
+.title-mask-rule .tm-match { min-width: 104px; }
+.title-mask-rule .tm-pattern { flex: 1; min-width: 160px; max-width: 320px; }
+.title-mask-rule .tm-action { min-width: 140px; }
 
 /* 胶囊式单选（语言） */
 .radio-pills {
@@ -3479,55 +3834,6 @@ async function onInstallUpdate() {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12.5px;
 }
-
-/* 桌宠卡 */
-.pet-hungry {
-  color: var(--accent, #ff7e27);
-  font-weight: 500;
-  font-size: 12.5px;
-  margin: 8px 0 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* 皮肤选择器 */
-.pet-skin-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 8px;
-}
-@media (max-width: 480px) {
-  .pet-skin-grid { grid-template-columns: 1fr; }
-}
-.pet-skin-tile {
-  appearance: none;
-  border: 1.5px solid var(--border, #e5e7eb);
-  border-radius: 10px;
-  padding: 10px 12px;
-  text-align: left;
-  background: var(--bg, #fff);
-  color: inherit;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, transform 0.05s;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font: inherit;
-}
-.pet-skin-tile:hover { border-color: rgba(255, 126, 39, 0.45); }
-.pet-skin-tile:active { transform: scale(0.98); }
-.pet-skin-tile.is-active {
-  border-color: var(--accent, #ff7e27);
-  background: rgba(255, 126, 39, 0.06);
-  box-shadow: 0 0 0 3px rgba(255, 126, 39, 0.10);
-}
-.pet-skin-head { display: flex; align-items: center; gap: 6px; }
-/* v1.2.2: emoji 换成 AppIcon 矢量图标，颜色随主题橙 */
-.pet-skin-icon { color: #FF7E27; }
-.pet-skin-name { font-weight: 600; font-size: 13px; }
-.pet-skin-desc { font-size: 11px; opacity: 0.7; line-height: 1.3; }
 
 /* 危险区卡片 */
 .danger-card {

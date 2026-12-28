@@ -2,14 +2,13 @@
 //! float_window.rs
 //! 悬浮指标条窗口（v0.7.6，2026-09-10）：透明置顶无边框小窗，1Hz 显示系统指标。
 //!
-//! 设计（照抄 pet/window.rs 模式）：
+//! 设计：
 //! - conf 预创建，ensure_float_window 幂等获取并复用；窗体常驻、只切显隐（不销毁 webview，
 //!   重新显示零延迟）
 //! - 位置由前端 FloatBar.vue 用 localStorage 持久化并恢复；Rust 只提供 move 命令
-//!   （逻辑像素入参，与 usePetDrag/move_pet_window 同约定，避免高 DPI 偏移）
+//!   （逻辑像素入参，避免高 DPI 偏移）
 //! - Windows 采样线程（lib.rs）每 tick 做全屏检测 → 全屏自动隐藏（system_load/fullscreen.rs）
-//! - 与 pet 的差异：整条窗口都是拖拽区（原生 startDragging，无阈值判断），无右键菜单、
-//!   无鼠标穿透动态切换
+//! - 整条窗口都是拖拽区（原生 startDragging，无阈值判断），无右键菜单、无鼠标穿透动态切换
 //! - 窗口只在 tauri.conf.json 中声明（visible:false），Rust 不再保留 builder 重复定义
 //!
 //! 修改历史：
@@ -40,6 +39,10 @@
 //!     会原样复发；两处共用一套判定才不会各修各的。本文件保留同名私有函数作薄封装（只传
 //!     「右上角 + 24px 边距」两个 float 专属参数），三个调用点不动。判定顺带变严格：从只看
 //!     水平重叠改成两轴各 1/3，且枚举显示器失败时从静默 return 改成 warn 日志。
+
+//!   - 2026-12-24 @v1.2.17: 迁入 - `primary_button_down`（全局左键是否仍按下）。
+//!     原属 `pet/hit_mask.rs`，但它的唯一消费者一直是悬浮条的原生拖拽收尾
+//!     （`FloatBar.vue` 的 `waitPrimaryRelease`），桌宠功能下线后随迁至本文件。
 
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager};
 
@@ -99,20 +102,18 @@ pub fn ensure_float_window(app: &AppHandle) -> Result<(), String> {
 
 /// **离屏纠偏**（v1.2.1）：窗口若与所有显示器都「几乎不相交」，则移回主屏右上默认位。
 ///
-/// v1.2.12 整改 1.3：判定逻辑整体搬到公共 util `window_bounds`（桌宠原来没防，同一个
-/// 根因会再犯一次）。本函数只剩 float 的两个参数：回落角 = 右上、边距 = 24 物理像素，
-/// 与 v1.2.1 起的既有行为一致。事故背景与判定口径见 `window_bounds.rs` 模块头。
+/// v1.2.12 整改 1.3：判定逻辑整体搬到公共 util `window_bounds`，这里只剩 float 专属的
+/// 一个参数：边距 = 24 物理像素（回落角固定右上），与 v1.2.1 起的既有行为一致。
+/// 事故背景与判定口径见 `window_bounds.rs` 模块头。
 ///
-/// 与旧实现的差异（都是往严格方向走，不会把屏内窗口误挪走）：
-/// - 旧实现只查**水平**重叠（36px 高的条子垂直不会丢），新 util 两轴各要求 1/3 ——
-///   桌宠这种高窗口必须查垂直，float 顺带一起受益（比如被拖到已消失的上方副屏）；
+/// 与 v1.2.1 旧实现的差异（都是往严格方向走，不会把屏内窗口误挪走）：
+/// - 旧实现只查**水平**重叠，新 util 两轴各要求 1/3（比如被拖到已消失的上方副屏也能兜回）；
 /// - 旧实现用 `inner_size`，新 util 用 `outer_size`（无边框透明窗两者相同）；
 /// - 旧实现枚举失败时静默 `return`，新 util 返回 `Err` → 这里降级成一条 warn 日志，
 ///   可观测性补上（原来「为什么没纠偏」在日志里查不到）。
 fn clamp_to_visible_area(window: &tauri::WebviewWindow) {
     if let Err(e) = crate::window_bounds::clamp_to_visible_area(
         window,
-        crate::window_bounds::FallbackCorner::TopRight,
         FLOAT_OFFSCREEN_MARGIN,
     ) {
         tracing::warn!(error = %e, "悬浮指标条离屏校验跳过（保持当前位置）");
@@ -169,7 +170,6 @@ fn visible_target(
             rect,
             &monitors,
             primary,
-            crate::window_bounds::FallbackCorner::TopRight,
             FLOAT_OFFSCREEN_MARGIN,
         ))
     })();
@@ -259,4 +259,78 @@ pub async fn resize_float_window(
         .map_err(|e| format!("调整悬浮指标条尺寸失败: {e}"))?;
     float_glass::note_layout_glass(layout_glass);
     Ok((tx.round(), ty.round()))
+}
+
+/// 查询全局鼠标左键是否仍按下，供悬浮条原生拖拽等待真正松手
+/// （`FloatBar.vue` 的 `waitPrimaryRelease` 每 40ms 轮询一次）。
+///
+/// 为什么需要：`startDragging()` 返回不代表松手，若立刻读位置收尾，拿到的是拖拽中途的坐标。
+#[tauri::command]
+pub fn primary_button_down() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        // SAFETY: Win32 只读调用，无指针参数或资源所有权。
+        unsafe { GetAsyncKeyState(0x01) < 0 }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
+        }
+        // SAFETY: CoreGraphics 只读调用；0 = CombinedSessionState / 左键。
+        unsafe { CGEventSourceButtonState(0, 0) }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        x11_primary_button_down()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+/// X11 root 窗口的左键状态（`query_pointer` 的 mask 第 8 位 = Button1）。
+///
+/// 连接缓存：`RustConnection`（x11rb 0.13）没有实现 `Clone`，故缓存 `Arc` 再克隆引用计数；
+/// 读失败即弃缓存、下次重连自愈（X server 重启 / 显示切换）。
+#[cfg(target_os = "linux")]
+fn x11_primary_button_down() -> bool {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt;
+    use x11rb::rust_connection::RustConnection;
+
+    thread_local! {
+        static CACHED: RefCell<Option<(Arc<RustConnection>, usize)>> = RefCell::new(None);
+    }
+
+    let cached = CACHED.with(|slot| slot.borrow().clone());
+    let (conn, screen_num) = match cached {
+        Some(pair) => pair,
+        None => match x11rb::connect(None) {
+            Ok((conn, num)) => {
+                let pair = (Arc::new(conn), num);
+                CACHED.with(|slot| *slot.borrow_mut() = Some(pair.clone()));
+                pair
+            }
+            Err(_) => return false,
+        },
+    };
+
+    let read = || -> Option<bool> {
+        let root = conn.setup().roots.get(screen_num)?.root;
+        let reply = conn.query_pointer(root).ok()?.reply().ok()?;
+        Some(u16::from(reply.mask) & (1 << 8) != 0)
+    };
+    match read() {
+        Some(down) => down,
+        None => {
+            CACHED.with(|slot| *slot.borrow_mut() = None);
+            false
+        }
+    }
 }

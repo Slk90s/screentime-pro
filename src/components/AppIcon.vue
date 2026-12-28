@@ -10,12 +10,11 @@ import { computed } from 'vue';
 import {
   Palette, X, Save, Trash2, FolderOpen, Upload, Download, Eye, EyeOff,
   Calendar, AlertTriangle, Wrench, ClipboardList, RefreshCw, CheckCircle2, Check,
-  PawPrint, Apple, Leaf, Cookie, Cat, RotateCcw, RotateCw,
-  Meh, Laptop, Code2, PenTool, Gamepad2, MessageCircle, Video, Music,
-  ShoppingCart, Utensils, Moon, Coffee, Smile, Frown, Angry, SmilePlus,
-  Sparkles, Globe, Settings as Cog, Info, Power, Database, Cpu, HardDrive,
+  RotateCcw, RotateCw,
+  PenTool,
+  Globe, Settings as Cog, Info, Power, Database, Cpu, HardDrive,
   Clock, Copy, PowerOff, KeyRound,
-  Gift, Flame, Lock,
+  Lock,
   // v0.8.0：屏幕截图卡片图标
   Crop,
 } from 'lucide-vue-next';
@@ -33,17 +32,13 @@ const ICONS: Record<string, any> = {
   palette: Palette, x: X, save: Save, trash: Trash2, folder: FolderOpen,
   upload: Upload, download: Download, eye: Eye, eyeOff: EyeOff,
   calendar: Calendar, warning: AlertTriangle, tool: Wrench, clipboard: ClipboardList,
-  refresh: RefreshCw, checkCircle: CheckCircle2, check: Check, paw: PawPrint,
-  apple: Apple, leaf: Leaf, cookie: Cookie, cat: Cat,
+  refresh: RefreshCw, checkCircle: CheckCircle2, check: Check,
   rotateCcw: RotateCcw, rotateCw: RotateCw,
-  meh: Meh, laptop: Laptop, code2: Code2, penTool: PenTool, gamepad2: Gamepad2,
-  messageCircle: MessageCircle, video: Video, music: Music, shoppingCart: ShoppingCart,
-  utensils: Utensils, moon: Moon, coffee: Coffee, smile: Smile, frown: Frown,
-  angry: Angry, smilePlus: SmilePlus, sparkles: Sparkles,
+  penTool: PenTool,
   language: Globe, settings: Cog, info: Info, power: Power, database: Database,
   cpu: Cpu, hardDrive: HardDrive, clock: Clock, copy: Copy, powerOff: PowerOff,
   keyRound: KeyRound,
-  gift: Gift, flame: Flame, lock: Lock,
+  lock: Lock,
   // v0.8.0：屏幕截图
   crop: Crop,
 };

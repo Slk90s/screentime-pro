@@ -6,6 +6,10 @@
  *   - 2026-08-17 @v0.7.4: 新增暗色主题（跟随系统深色 prefers-color-scheme + 手动 [data-theme="dark"] 钩子）；
  *     补 --text-dim / --accent-strong 令牌；语义色 success/danger 显式定义；
  *     硬编码语义色改走令牌（.dot / .dot.on / .track-btn.active）；详见 docs/DESIGN.md。
+ *   - 2026-12-25 @v1.3.0: 样式 - 截图结果提示 / 延时倒计时去掉左侧彩色竖条（模板化 AI 强调边，
+ *     状态只由线性图标颜色表达）；权限引导横幅改走半透明 accent 令牌，消除硬编码浅色在暗主题下刺眼。
+ *   - 2026-12-28 @v1.3.0: 新增 - `.subpage-back` 二级页统一返回按钮（设置页三个子页共用：
+ *     应用归类 / 窗口标题脱敏 / 使用提醒；胶囊描边 + 箭头 hover 位移，样式此前三处不一致）。
  */
 
 :root {
@@ -172,17 +176,19 @@ body {
 }
 
 /* 权限引导横幅：macOS 未授权辅助功能时显示 */
+/* v1.3.0：原硬编码 #fff4e5 / #ffcc80 / #8a5a00 在暗主题下是一块刺眼浅黄，
+   改为 accent 半透明底色 + 中性正文，与 Dashboard 的 `.update-banner` 同一语言。 */
 .perm-banner {
   display: flex;
   align-items: center;
   gap: 12px;
   margin: 0 24px;
   padding: 10px 16px;
-  background: #fff4e5;
-  border: 1px solid #ffcc80;
+  background: rgba(255, 126, 39, 0.1);
+  border: 1px solid rgba(255, 126, 39, 0.35);
   border-radius: 10px;
   font-size: 13px;
-  color: #8a5a00;
+  color: var(--text);
 }
 .perm-banner span {
   flex: 1;
@@ -203,10 +209,13 @@ body {
   font-size: 13px;
   cursor: pointer;
 }
+.perm-banner .perm-actions button:hover {
+  background: var(--accent-strong);
+}
 .perm-banner .perm-dismiss {
   background: transparent !important;
-  color: #8a5a00 !important;
-  border: 1px solid #ffcc80 !important;
+  color: var(--accent-strong) !important;
+  border: 1px solid rgba(255, 126, 39, 0.35) !important;
   width: 28px;
   height: 28px;
   padding: 0 !important;
@@ -218,6 +227,8 @@ body {
 /* 截图结果提示（右下角浮层）。
    v0.9.2 补齐样式：此前 `.shot-toast` 无任何 CSS，v0.8.0 起的「截图完成」提示
    是裸 div（挤在文档流里、无定位无配色）；本次一并修复并新增错误变体。 */
+/* v1.3.0：去掉左侧彩色竖条（3px 绿/红）——「圆角卡片 + 左侧彩色强调边」是模板化 AI 提示框
+   的典型外观；现统一为中性卡片边框，成功/失败只由线性图标颜色（--success / --danger）区分。 */
 .shot-toast {
   position: fixed;
   right: 20px;
@@ -230,12 +241,11 @@ body {
   padding: 10px 14px;
   background: var(--card);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--success);
   border-radius: 10px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
   font-size: 13px;
   color: var(--text);
-  animation: shot-toast-in 0.18s ease-out;
+  animation: shot-toast-in 0.16s ease-out;
 }
 .shot-toast-msg {
   flex: 1;
@@ -257,7 +267,6 @@ body {
 }
 /* 错误变体：截图失败（如 macOS 缺「屏幕录制」权限）→ 任何页面可见的全局提示 */
 .shot-toast--error {
-  border-left-color: var(--danger);
   align-items: flex-start;
 }
 .shot-toast-icon--error {
@@ -306,7 +315,8 @@ body {
 }
 
 /* v1.1.0：延时截图悬浮倒计时（主窗右下角，与 shot-toast 同位不共存——
-   倒计时时不会有 toast）。数字大而醒目，Esc / 点按钮可取消 */
+   倒计时时不会有 toast）。数字大而醒目，Esc / 点按钮可取消。
+   v1.3.0：同 shot-toast，去掉左侧 4px accent 竖条；强调色只留给倒计时数字本身。 */
 .shot-countdown {
   position: fixed;
   right: 20px;
@@ -318,10 +328,9 @@ body {
   padding: 10px 14px;
   background: var(--card);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
   border-radius: 10px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
-  animation: shot-toast-in 0.18s ease-out;
+  animation: shot-toast-in 0.16s ease-out;
 }
 .shot-countdown-num {
   min-width: 34px;
@@ -375,4 +384,41 @@ main {
   .dashboard .row {
     grid-template-columns: 1fr;
   }
+}
+
+/* ===== v1.3.0：设置页二级编辑页统一返回按钮（应用归类 / 标题脱敏 / 使用提醒共用） =====
+   胶囊描边中性样式，hover 箭头左移 + 文字转品牌橙；focus-visible 有键盘可达轮廓。 */
+.subpage-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px 5px 11px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-dim);
+  border-radius: 999px;
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.subpage-back .arrow {
+  display: inline-block;
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+.subpage-back:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(255, 126, 39, 0.06);
+}
+.subpage-back:hover .arrow {
+  transform: translateX(-2px);
+}
+.subpage-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

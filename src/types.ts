@@ -1,6 +1,8 @@
 /**
  * 设计思路：集中定义 Rust DTO 的 TypeScript 镜像，IPC 返回值保持 snake_case，统一前后端字段口径。
- * 修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+ * 修改历史：
+ *   2026-12-26 @v1.3.0: 新增 - P7-B 窗口标题脱敏配置镜像（TitleMaskConfig / TitleMaskRule）。
+ *   2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
  */
 // Rust DTO 的 TypeScript 镜像；IPC 返回值保持 snake_case。
 
@@ -25,6 +27,8 @@ export interface HourlyBucketOut {
 export interface AppRankingOut {
   app_id: number;
   app_name: string;
+  /** v1.3.0（P7-C）：进程名（使用提醒「单应用每日上限」选择器绑定 process_name 用） */
+  process_name: string;
   category_id: string;
   total_seconds: number;
   session_count: number;
@@ -482,6 +486,16 @@ export interface ScreenshotResult {
   saved: boolean;
 }
 
+// ===== v1.3.0（P7-A2）：贴图钉住（口径① 钉住桌面）=====
+/** 贴图窗一次性载荷（Rust `PinPayload`，字段 snake_case 原样序列化） */
+export interface PinPayload {
+  /** `data:image/png;base64,...` */
+  data_url: string;
+  /** 逻辑宽高（CSS px，= 截图选区逻辑尺寸） */
+  width: number;
+  height: number;
+}
+
 /** 取字（本地离线 OCR）结果 */
 export interface OcrOut {
   /** 识别出的完整文本，多行以 \n 分隔 */
@@ -495,4 +509,55 @@ export interface OcrOut {
   engine: OcrEngineKind;
   /** 识别出的行数（增强引擎按行输出；标准引擎只有整段文本，为 0） */
   lines: number;
+}
+
+// ===== v1.3.0（P7-B）：窗口标题脱敏规则 =====
+
+/** 匹配方式（与后端 title_mask / classifier 同一套语义，忽略大小写） */
+export type TitleMaskMatchType = "contains" | "equals" | "prefix" | "suffix" | "regex";
+/** 处理方式：hide = 整段隐藏为占位；redact = 命中片段替换为 *** */
+export type TitleMaskAction = "hide" | "redact";
+
+export interface TitleMaskRule {
+  id: string;
+  match_type: TitleMaskMatchType;
+  pattern: string;
+  action: TitleMaskAction;
+  enabled: boolean;
+}
+
+export interface TitleMaskConfig {
+  enabled: boolean;
+  rules: TitleMaskRule[];
+}
+
+// ===== v1.3.0（P7-C）：使用提醒通知 =====
+
+/** 提醒规则类型：每日总时长上限 / 单应用每日上限 / 连续使用休息 */
+export type ReminderKind = "daily_total_limit" | "app_daily_limit" | "continuous_limit";
+
+export interface ReminderRule {
+  id: string;
+  kind: ReminderKind;
+  enabled: boolean;
+  /** 阈值分钟数（>0） */
+  minutes: number;
+  /** 仅 app_daily_limit：目标应用进程名 */
+  process_name?: string | null;
+  /** 仅 continuous_limit：空闲多久算一次休息重置（缺省 5 分钟） */
+  break_reset_minutes?: number | null;
+}
+
+export interface ReminderConfig {
+  enabled: boolean;
+  rules: ReminderRule[];
+}
+
+/** Rust `reminder-fired` 事件负载（kebab/snake 与 Rust 结构体一致） */
+export interface FiredReminder {
+  rule_id: string;
+  kind: string;
+  minutes: number;
+  app_name?: string | null;
+  date: string;
 }

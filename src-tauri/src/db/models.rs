@@ -13,6 +13,8 @@
 //! 修改历史：
 //!   - 2026-07-08 @v0.2.0: 新增 - 定义 IPC 与备份导出 DTO，统一 snake_case 数据契约。
 //!   - 2026-11-03 @v1.2.12: 新增 - 备份包增加可选桌宠状态，保持旧备份兼容。
+//!   - 2026-12-28 @v1.3.0: 新增 - P7-C `AppRankingOut` 补 `process_name`（使用提醒的应用选择器用）；
+//!     不新增 IPC，字段为向后兼容的追加。
 
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +43,8 @@ pub struct HourlyBucketOut {
 pub struct AppRankingOut {
     pub app_id: i64,
     pub app_name: String,
+    /// v1.3.0（P7-C）：进程名（使用提醒「单应用每日上限」的应用选择器需要绑定 process_name）
+    pub process_name: String,
     pub category_id: String,
     pub total_seconds: i64,
     pub session_count: i64,
@@ -268,12 +272,37 @@ pub struct ExportBundle {
     pub version: u32,
     pub exported_at: String,
     pub devices: std::collections::HashMap<String, String>,
-    #[serde(default)]
-    pub pet_state: Option<String>,
     pub apps: Vec<ExportApp>,
     pub sessions: Vec<ExportSession>,
     #[serde(default)]
     pub key_usage: Vec<ExportKeyUsage>,
+}
+
+/// v1.3.0（P7-D）：CSV 导出的会话明细行（`export_csv(scope="sessions")` 用）。
+/// 只在后端拼 CSV，不序列化给前端。
+#[derive(Debug, Clone)]
+pub struct CsvSessionRow {
+    pub date: String,
+    pub start_at: String,
+    pub end_at: String,
+    pub duration_seconds: i64,
+    pub app_name: String,
+    pub process_name: String,
+    pub category_id: String,
+    pub device: String,
+    pub window_title: Option<String>,
+}
+
+/// v1.3.0（P7-D）：CSV 导出的日汇总行（`export_csv(scope="daily")` 用）。
+#[derive(Debug, Clone)]
+pub struct CsvDailyRow {
+    pub date: String,
+    pub app_name: String,
+    pub process_name: String,
+    pub category_id: String,
+    pub device: String,
+    pub total_seconds: i64,
+    pub session_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

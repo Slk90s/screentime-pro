@@ -11,7 +11,7 @@
 //!   本模块，本模块只负责「进剪贴板 / 落盘 / 入库 / FIFO 清理」。好处是所见即所得——屏幕上预览
 //!   到的就是导出的那张图，不存在「预览一套、Rust 再算一套」的偏差。
 //! - **剪贴板优先**：确认（✓ / Enter）的默认动作是「把 PNG 写入系统剪贴板」，落盘是可选项。
-//! - **hide-self**：截图前隐藏 pet / float 两个自家置顶窗（否则会拍进自己的桌宠和指标条），
+//! - **hide-self**：截图前隐藏 float 自家置顶窗（否则会拍进自己的指标条），
 //!   确认或取消后**原样恢复**（只恢复本来就可见的窗口，绝不复活用户本来就关掉的窗）。
 //! - **隐私**：图片只落本机 `screenshots/` 目录，零上传；删除走系统回收站而非直接 unlink。
 //! - Linux：xcap 在 X11/Wayland 取屏实现细节较多，逻辑与前两端一致，属「可微调」范围。
@@ -85,8 +85,7 @@
 //!     ③ **三平台无法拉齐**：自动滚动需 `enigo`（MSRV 1.77→1.85）+
 //!     macOS 辅助功能新权限 + Linux Wayland 完全不支持。
 //!     ⚠️ 未来若要重启长图：**不要**当成 bug 直接加回来，先解决遮罩窗鼠标穿透
-//!     （控制 UI 必须移出遮罩窗到独立浮窗，项目已有 `set_ignore_cursor_events`
-//!     先例见 `pet/hit_mask.rs`）。
+//!     （控制 UI 必须移出遮罩窗到独立浮窗，并对其调用 `set_ignore_cursor_events`）。
 //!   - 2026-10-17 @v1.1.1: 修复 - `begin_capture_inner` 的 `scale` 变量遮蔽去歧义
 //!     （`capture_scale` / `window_scale` 两个**职责不同**的量，见各自注释），
 //!     并让 `capture_with_xcap` 的**宽高与原点都**归一到物理像素（三平台口径各不同，
@@ -108,6 +107,9 @@
 //!     （隐藏窗夺前台会导致 `GetForegroundWindow()` 长期返回一个不可见窗口 → 采集整段失效，
 //!     详见 `tracker/windows.rs` 修改历史）。这里**只在确认仍卡住时**才动焦点，
 //!     避免正常截完图后把用户弹到主窗口。
+//!   - 2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住（口径①）：导出 `pub mod pin;`
+//!     （`pin-*` 动态置顶窗口、`PinState`、3 条 IPC + 单测；贴图不写历史/不落库/不写剪贴板，
+//!     收尾仍走既有 `screenshot_cancel` 清理会话，截图 IPC 21 → 24）。
 //!
 
 /// macOS 截图专属逻辑（屏幕录制授权闸门 / 授权失效根因诊断 / 一键重置授权）。
@@ -120,6 +122,10 @@ pub(crate) mod macos;
 /// 而 SCK「未授权真报错」，且 `SCShareableContent::get()` 是触发授权弹窗最可靠的方式。
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_sck;
+
+/// 贴图钉住（v1.3.0 · P7-A2，口径①）：动态 `pin-*` 置顶小窗 + 载荷状态 + 3 条 IPC。
+/// 不写入截图历史、不落库、不写剪贴板；建窗 / 关闭 / 屏外回落细节见 `pin.rs` 模块头。
+pub mod pin;
 
 /// 全局光标坐标（v1.2.0 多屏截图「鼠标在哪截哪屏」的坐标源）。平台原生坐标。
 mod cursor;
@@ -158,10 +164,10 @@ pub const CAPTURE_WINDOW_LABEL: &str = "capture";
 
 /// 自家需要「截图时临时隐藏」的置顶窗 label
 ///
-/// v0.9.7：加入 `capture`（遮罩窗自身）。原名单只有 pet/float，遮罩窗开着时
+/// v0.9.7：加入 `capture`（遮罩窗自身）。原名单只有 float，遮罩窗开着时
 /// 再次触发截图（快捷键仍全局生效），第二次抓屏会把第一次的工具条/选区拍进
 /// 新冻结帧 —— 用户看到「点截图后有个小窗口被截下来了」。
-const SELF_OVERLAY_LABELS: [&str; 3] = ["pet", "float", CAPTURE_WINDOW_LABEL];
+const SELF_OVERLAY_LABELS: [&str; 2] = ["float", CAPTURE_WINDOW_LABEL];
 
 /// 缓存的整屏帧（物理像素 RGBA8），确认时按选区裁剪
 pub struct CachedFrame {
@@ -721,7 +727,7 @@ async fn begin_capture_with_session(
         return Ok(()); // 权限引导已交给前端，本次截图流程到此为止（不算错误）
     }
 
-    // ① 先隐藏自家置顶窗（pet/float），等合成器稳定后再抓屏
+    // ① 先隐藏自家置顶窗（float），等合成器稳定后再抓屏
     hide_self(app, state);
     tokio::time::sleep(Duration::from_millis(160)).await;
 
@@ -1199,7 +1205,7 @@ pub async fn screenshot_commit(
         .pending_capture
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
-    // 先恢复 pet/float，再收遮罩：重开截图时 hidden 可能含 capture，
+    // 先恢复 float，再收遮罩：重开截图时 hidden 可能含 capture，
     // 反过来会被 restore_self 重新显示，且前端不再用无序号保护的 hide 兜底。
     restore_self(&app, &state);
     hide_capture_window(&app);
@@ -1737,7 +1743,7 @@ mod tests {
             scale_factor: 1.0,
             default_radius: 0,
         });
-        *state.hidden.lock().unwrap_or_else(|e| e.into_inner()) = vec!["pet".into()];
+        *state.hidden.lock().unwrap_or_else(|e| e.into_inner()) = vec!["float".into()];
 
         // 旧会话的迟到取消不得清掉新帧、待取载荷或 hidden labels。
         assert!(!clear_cancelled_session(&state, 7));
@@ -1757,7 +1763,7 @@ mod tests {
             .is_some());
         assert_eq!(
             *state.hidden.lock().unwrap_or_else(|e| e.into_inner()),
-            vec!["pet".to_string()]
+            vec!["float".to_string()]
         );
 
         assert!(clear_cancelled_session(&state, 8));
@@ -1774,7 +1780,7 @@ mod tests {
         // hidden labels 由原生 restore_self 消费；纯状态清理不能提前 drain。
         assert_eq!(
             *state.hidden.lock().unwrap_or_else(|e| e.into_inner()),
-            vec!["pet".to_string()]
+            vec!["float".to_string()]
         );
         assert!(!clear_cancelled_session(&state, 8), "重复取消应为 no-op");
     }

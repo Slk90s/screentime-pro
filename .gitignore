@@ -53,6 +53,10 @@ gen_pet_frames.py
 gen_spiderman_frames.py
 sandbox-vite-tauri-workaround.zip
 
+# IDE 本地配置（Trae 工作区状态，不入库）
+# - 2026-12-28 @v1.3.0: 新增。git add -A 时以 `??` 出现，属编辑器本地状态，不随仓库分发。
+/.trae/
+
 # 文档备份（§8：覆盖/追加不明时先备份落此目录，临时安全网，不入库）
 bak/
 

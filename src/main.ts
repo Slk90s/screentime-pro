@@ -19,6 +19,6 @@ const app = createApp(App);
 app.component("AppIcon", AppIcon);
 app.use(i18n).mount("#app");
 
-// 跨 webview 语言同步：桌宠菜单等独立窗口有各自独立的 i18n 实例，
+// 跨 webview 语言同步：悬浮条等独立窗口有各自独立的 i18n 实例，
 // 监听 locale-changed 事件跟随主窗口的语言切换（详见 i18n/index.ts）。
 initLocaleSync();

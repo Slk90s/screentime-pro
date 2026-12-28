@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pin",
+  "description": "贴图钉住窗口能力集（v1.3.0 · P7-A2）：仅 pin-* 动态窗口生效；关闭走 Rust 自定义命令，前端只保留事件监听与原生拖拽/关闭兜底，不放宽主窗口能力",
+  "windows": ["pin-*"],
+  "permissions": [
+    "core:default",
+    "log:default",
+    "core:event:allow-listen",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close"
+  ]
+}

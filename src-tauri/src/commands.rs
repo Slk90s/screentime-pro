@@ -3,6 +3,19 @@
 //!
 //! ## 修改历史
 //!
+//! - 2026-12-28 @v1.3.0: 修复 - 审查 G5/G7：提醒判定改用 `active_effective_today_seconds`
+//!   （扣除尾部空闲 + 截断到今日零点，消除混合口径误触发）；`csv_escape` 增加电子表格
+//!   公式前缀（`=` `+` `-` `@`）单引号净化，防网页标题经 CSV 在 Excel/WPS 中被求值。
+//! - 2026-12-28 @v1.3.0: 新增 - P7-C 使用提醒接入采样循环：`sampling_loop` 每拍末尾调用
+//!   `tick_reminder`（新前台 / 无前台 / 锁屏 / 追踪关闭等所有 `continue` 路径都推进），
+//!   DB 用量汇总每 30 拍（≈60s）刷新一次（本地日期 + 当前设备），其余拍复用缓存 + 内存 active 增量；
+//!   触发后运行态按需持久化并 `emit_to("main", "reminder-fired")`。
+//! - 2026-12-26 @v1.3.0: 新增 - P7-B 窗口标题脱敏接入三个出口（不改写任何历史数据）：
+//!   ① `finalize_active_session` 落库前 `mask_title`（分类仍用原始标题）；
+//!   ② `get_current_foreground` 实时返回前 `mask_title`；
+//!   ③ `import_data` 解析后先 `mask_bundle_sessions` 再入库。配置缓存见 `AppState.title_mask`。
+//! - 2026-12-25 @v1.3.0: 新增 - P7-D CSV 导出命令 `export_csv(scope, device_id)`（`sessions` 明细 /
+//!   `daily` 日汇总；UTF-8 BOM + RFC 4180 转义 + CRLF；落在 `<app_data_dir>/exports/`）。
 //! - 2026-12-05 @v1.2.16: 修复 - `sampling_loop` 新增**墙钟跳变检测**（全项目模块审核 F3）：
 //!   tokio interval 由单调钟驱动，系统睡眠/合盖期间进程冻结、无任何 tick，唤醒后第一拍
 //!   会把**整段睡眠时长**计进当前会话（idle 扣减只裁尾部空闲，裁不了中间空洞）。
@@ -19,10 +32,11 @@
 
 use crate::classifier::classify_app;
 use crate::db::{
-    AppRankingOut, CategoryOut, CurrentForegroundOut, DailySummaryOut, DayCategoryOut, DeviceInfo,
-    ExportBundle, ExportResult, HourlyBucketOut, KeyboardConfigOut, KeyboardDay, KeyboardStatsOut,
-    KeyboardSummaryOut, MetricsOut, MonthSummaryOut, NewSession, OverviewOut, PeriodDay,
-    PeriodStat, PermissionStatus, RuleOut, RulePageOut, SettingsOut, TrendsOut,
+    AppRankingOut, CategoryOut, CsvDailyRow, CsvSessionRow, CurrentForegroundOut,
+    DailySummaryOut, DayCategoryOut, DeviceInfo, ExportBundle, ExportResult, HourlyBucketOut,
+    KeyboardConfigOut, KeyboardDay, KeyboardStatsOut, KeyboardSummaryOut, MetricsOut,
+    MonthSummaryOut, NewSession, OverviewOut, PeriodDay, PeriodStat, PermissionStatus, RuleOut,
+    RulePageOut, SettingsOut, TrendsOut,
 };
 use crate::tracker::{platform_name, RawApp};
 use crate::AppState;
@@ -84,6 +98,31 @@ fn resolve_no_foreground_pause(
 fn active_session_seconds(active: &ActiveSession, now: DateTime<Local>) -> i64 {
     let end = active.paused_at.unwrap_or(now);
     (end - active.started_at).num_seconds().max(0)
+}
+
+/// v1.3.0 修复（审查 G5）：提醒判定用的「今日有效」active 秒数。
+///
+/// 与落库口径对齐：
+/// 1. **扣除尾部空闲**——墙钟时长把「已停手但未达空闲阈值（默认 300s）」的尾巴也算进去，
+///    而落库时 `finalize_active_session` 会扣掉 `idle_dur`；混合口径会让每日/单应用上限
+///    提前误触发且 `fired` 不回滚；
+/// 2. **截断到今日零点**——跨午夜后若一直走无前台 / 采集异常的早退分支（不经过
+///    `date_changed` 收尾切分），昨天部分不能计入今日用量。
+///
+/// 极端情况（DST 跳变导致零点不唯一）退化为不截断，只扣空闲。
+fn active_effective_today_seconds(active: &ActiveSession, now: DateTime<Local>) -> i64 {
+    let midnight = now
+        .date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|t| t.and_local_timezone(Local).single());
+    let start = match midnight {
+        Some(m) if m > active.started_at => m,
+        _ => active.started_at,
+    };
+    let end = active.paused_at.unwrap_or(now).max(start);
+    let last_input = active.last_input_at.max(start);
+    let idle_tail = (end - last_input).num_seconds().max(0);
+    ((end - start).num_seconds() - idle_tail).max(0)
 }
 
 /// 由实测空闲时长还原最近输入时间，并限制在当前会话范围内。
@@ -206,6 +245,11 @@ fn finalize_active_session(state: &Arc<AppState>, active: &ActiveSession, now: D
         }
         out
     };
+    // v1.3.0（P7-B）：落库前按标题脱敏规则处理窗口标题。
+    // 分类 `active.category_id` 是采集侧用原始标题算好的，脱敏不影响归类；
+    // 只影响本次新写入的 session，库中已有行不动。
+    let mask_cfg = crate::title_mask::current(state);
+    let masked_title = crate::title_mask::mask_title(&mask_cfg, active.app.window_title.as_deref());
     for (seg_start, seg_end) in splits {
         let dur = (seg_end - seg_start).num_seconds().max(0);
         let last_in_seg = if active.last_input_at < seg_start {
@@ -228,7 +272,7 @@ fn finalize_active_session(state: &Arc<AppState>, active: &ActiveSession, now: D
                 end_rfc3339: &seg_end.to_rfc3339(),
                 duration: effective,
                 date: &date,
-                window_title: active.app.window_title.as_deref(),
+                window_title: masked_title.as_deref(),
                 device: &state.device_id,
             }) {
                 tracing::error!(
@@ -263,13 +307,16 @@ pub fn get_current_foreground(state: tauri::State<'_, Arc<AppState>>) -> Current
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
             let cat = classify_app(&app, &rules_clone);
+            // v1.3.0（P7-B）：实时返回的标题同样走脱敏（分类仍基于原始标题）
+            let mask_cfg = crate::title_mask::current(&state);
+            let window_title = crate::title_mask::mask_title(&mask_cfg, app.window_title.as_deref());
             CurrentForegroundOut {
                 name: app.name,
                 process_name: app.process_name,
                 category_id: cat,
                 idle_seconds: idle,
                 tracking,
-                window_title: app.window_title,
+                window_title,
                 bundle_id: app.bundle_id,
                 session_seconds,
             }
@@ -755,6 +802,196 @@ fn state_export(app: &tauri::AppHandle, device_id: Option<&str>) -> Result<Expor
         .map_err(|e| e.to_string())
 }
 
+/// v1.3.0（P7-D）：CSV 导出。`scope` = `"sessions"`（会话明细）| `"daily"`（按天+应用聚合）。
+///
+/// - 落盘目录与 `export_all` 相同（`<app_data_dir>/exports/`），
+///   命名 `screentime_{scope}{_设备后缀}_{YYYY-MM-DD}.csv`；
+/// - 文件以 UTF-8 BOM 开头（Excel / WPS 直接识别中文），字段按 RFC 4180 转义，行尾 CRLF；
+/// - `device_id` 过滤语义与 `export_all` 一致：None / 空 → 全部设备；
+/// - 只导出、不导入；不改动 JSON 备份 / 导入格式。
+#[tauri::command]
+pub fn export_csv(
+    app: tauri::AppHandle,
+    scope: String,
+    device_id: Option<String>,
+) -> Result<ExportResult, String> {
+    // 先校验 scope 再建文件，避免非法入参留下空文件
+    let parsed = CsvScope::parse(&scope)?;
+    let state = app.state::<Arc<AppState>>();
+    let filter = device_id.as_deref().filter(|s| !s.is_empty());
+    let exports = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("exports");
+    std::fs::create_dir_all(&exports).map_err(|e| e.to_string())?;
+    let suffix = match filter {
+        Some(id) => format!("_{}", &id[..id.len().min(12)]),
+        None => String::new(),
+    };
+    let path = exports.join(format!(
+        "screentime_{}{}_{}.csv",
+        parsed.as_str(),
+        suffix,
+        today_str()
+    ));
+    let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    match parsed {
+        CsvScope::Sessions => {
+            let rows = state.db.csv_session_rows(filter).map_err(|e| e.to_string())?;
+            write_sessions_csv(&mut writer, &rows).map_err(|e| e.to_string())?;
+        }
+        CsvScope::Daily => {
+            let rows = state.db.csv_daily_rows(filter).map_err(|e| e.to_string())?;
+            write_daily_csv(&mut writer, &rows).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        use std::io::Write;
+        writer.flush().map_err(|e| e.to_string())?;
+    }
+    Ok(ExportResult {
+        path: path.to_string_lossy().to_string(),
+    })
+}
+
+/// CSV 导出范围（白名单，避免任意字符串进入文件名）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CsvScope {
+    Sessions,
+    Daily,
+}
+
+impl CsvScope {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "sessions" => Ok(Self::Sessions),
+            "daily" => Ok(Self::Daily),
+            other => Err(format!(
+                "不支持的 CSV 导出范围: {other}（可选 sessions / daily）"
+            )),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sessions => "sessions",
+            Self::Daily => "daily",
+        }
+    }
+}
+
+/// UTF-8 BOM：让 Excel / WPS 直接按 UTF-8 打开中文 CSV，而不是乱码。
+const CSV_BOM: &[u8] = b"\xEF\xBB\xBF";
+
+const CSV_SESSIONS_HEADER: [&str; 9] = [
+    "date",
+    "start_at",
+    "end_at",
+    "duration_seconds",
+    "app_name",
+    "process_name",
+    "category_id",
+    "device",
+    "window_title",
+];
+
+const CSV_DAILY_HEADER: [&str; 7] = [
+    "date",
+    "app_name",
+    "process_name",
+    "category_id",
+    "device",
+    "total_seconds",
+    "session_count",
+];
+
+/// RFC 4180 字段转义 + 电子表格公式注入防护。
+///
+/// v1.3.0 修复（审查 G7）：仅做 `,` `"` CR LF 转义不够——会话明细里的 `window_title`
+/// 可被网页 `<title>` 任意设置，导出 CSV 供 Excel / WPS 直接打开时，以 `=` `+` `-` `@`
+/// 开头的字段会被当作公式求值（本地生成的文件无互联网标记，不进受保护视图）。
+/// 对首个非空白字符是公式前缀的值**前置单引号**（OWASP CSV 注入推荐做法；
+/// 代价是这类文本在 Excel 里显示为带 `'` 前缀的文本，属可接受降级）。
+fn csv_escape(field: Option<&str>) -> String {
+    let Some(raw) = field else {
+        return String::new();
+    };
+    let quoted = if raw.bytes().any(|b| matches!(b, b',' | b'"' | b'\r' | b'\n')) {
+        format!("\"{}\"", raw.replace('"', "\"\""))
+    } else {
+        raw.to_string()
+    };
+    let formula_prefix = raw
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@'));
+    if formula_prefix {
+        format!("'{quoted}")
+    } else {
+        quoted
+    }
+}
+
+fn write_csv_line<W: std::io::Write>(writer: &mut W, fields: &[String]) -> std::io::Result<()> {
+    let mut line = String::new();
+    for (index, field) in fields.iter().enumerate() {
+        if index > 0 {
+            line.push(',');
+        }
+        line.push_str(field);
+    }
+    line.push_str("\r\n");
+    writer.write_all(line.as_bytes())
+}
+
+fn write_sessions_csv<W: std::io::Write>(
+    writer: &mut W,
+    rows: &[CsvSessionRow],
+) -> std::io::Result<()> {
+    writer.write_all(CSV_BOM)?;
+    write_csv_line(writer, &CSV_SESSIONS_HEADER.map(str::to_string))?;
+    for row in rows {
+        write_csv_line(
+            writer,
+            &[
+                csv_escape(Some(&row.date)),
+                csv_escape(Some(&row.start_at)),
+                csv_escape(Some(&row.end_at)),
+                row.duration_seconds.to_string(),
+                csv_escape(Some(&row.app_name)),
+                csv_escape(Some(&row.process_name)),
+                csv_escape(Some(&row.category_id)),
+                csv_escape(Some(&row.device)),
+                csv_escape(row.window_title.as_deref()),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn write_daily_csv<W: std::io::Write>(writer: &mut W, rows: &[CsvDailyRow]) -> std::io::Result<()> {
+    writer.write_all(CSV_BOM)?;
+    write_csv_line(writer, &CSV_DAILY_HEADER.map(str::to_string))?;
+    for row in rows {
+        write_csv_line(
+            writer,
+            &[
+                csv_escape(Some(&row.date)),
+                csv_escape(Some(&row.app_name)),
+                csv_escape(Some(&row.process_name)),
+                csv_escape(Some(&row.category_id)),
+                csv_escape(Some(&row.device)),
+                row.total_seconds.to_string(),
+                row.session_count.to_string(),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(serde::Serialize, Clone)]
 pub struct BackupAndPruneResult {
     pub backup_path: String,
@@ -828,8 +1065,11 @@ pub fn backup_and_prune_device(
 
 #[tauri::command]
 pub fn import_data(app: tauri::AppHandle, content: String) -> Result<usize, String> {
-    let bundle: ExportBundle = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+    let mut bundle: ExportBundle = serde_json::from_str(&content).map_err(|e| e.to_string())?;
     let state = app.state::<Arc<AppState>>();
+    // v1.3.0（P7-B）：导入落库前对标题脱敏（只作用于本次导入的会话；库中历史行不动）
+    let mask_cfg = crate::title_mask::current(&state);
+    crate::title_mask::mask_bundle_sessions(&mut bundle, &mask_cfg);
     let _operation = state.keyboard_input.operation();
     let imported = state.db.import_data(&bundle).map_err(|e| e.to_string())?;
     // P2-9：导入若含**当前设备**的名字映射，同步刷新裸键 `device_name` 与内存态，
@@ -1237,6 +1477,13 @@ pub fn set_autostart(
     state: tauri::State<'_, Arc<AppState>>,
     enabled: bool,
 ) -> Result<bool, String> {
+    // v1.2.17：debug 构建拒绝**注册**自启动。dev 会话里开自启会把 `target\debug\screentime-pro.exe`
+    // 写进 HKCU Run —— debug 版带控制台子系统（开机弹黑框），且 dev 构建前端加载
+    // devUrl `http://127.0.0.1:1420`（vite 没跑就是 127.0.0.1 错误页）。用户实测踩坑记录。
+    // 只拦「开」不拦「关」：dev 下必须还能 disable()，否则清不掉历史遗留的 debug 注册项。
+    if enabled && cfg!(debug_assertions) {
+        return Err("仅发布版支持开机自启，开发构建已拒绝注册".into());
+    }
     let mgr = app.autolaunch();
     if enabled {
         mgr.enable().map_err(|e| e.to_string())?;
@@ -1248,6 +1495,89 @@ pub fn set_autostart(
         .set_setting("autostart", if enabled { "true" } else { "false" })
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// 解析 HKCU Run 值里的可执行文件路径（去引号、丢弃 `--xxx` 等启动参数）。
+///
+/// 带引号时取引号内；无引号时优先按**最后一个 `.exe`** 截断，截不动才退回 ` --`。
+/// 必须按 `.exe` 截：auto-launch 写值格式是 `{path} {args}` 且**不加引号**
+/// （auto-launch-0.5.0/src/windows.rs），路径含空格（`C:\Program Files\...`）时
+/// 单靠 ` --` 切不出路径，会把整串当路径 → 每次启动都判为不匹配并重写。
+/// 供自启动自愈比对用（见 lib.rs setup 的 autostart 自愈块）。
+pub(crate) fn parse_run_entry_path(value: &str) -> Option<String> {
+    let v = value.trim();
+    if v.is_empty() {
+        return None;
+    }
+    if let Some(rest) = v.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let p = &rest[..end];
+        return if p.is_empty() {
+            None
+        } else {
+            Some(p.to_string())
+        };
+    }
+    let cut = match v.to_ascii_lowercase().rfind(".exe") {
+        Some(i) if i + 4 < v.len() => i + 4,
+        _ => v.find(" --").unwrap_or(v.len()),
+    };
+    let p = v[..cut].trim();
+    if p.is_empty() {
+        None
+    } else {
+        Some(p.to_string())
+    }
+}
+
+/// HKCU `Run\ScreenTime Pro` 是否指向当前 exe；条目缺失视为不匹配（触发重写），
+/// 注册表读取失败视为匹配（避免 API 异常时循环 disable/enable）。
+///
+/// v1.2.17：自启动自愈。历史上 dev 会话注册的 debug 路径（带黑框 + devUrl 加载失败页）
+/// 会在正式版启动时被这里检出并重写为当前 exe（lib.rs setup）。
+#[cfg(windows)]
+pub(crate) fn autostart_entry_matches_current_exe() -> bool {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
+    };
+
+    let subkey = HSTRING::from("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let value = HSTRING::from("ScreenTime Pro");
+    let mut buf = [0u16; 1024];
+    // pcbData 的单位是**字节**（不是 WCHAR 个数）：1024 个 u16 = 2048 字节。
+    let mut len = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let mut ty = REG_SZ;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            Some(&mut ty),
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    if result.0 != 0 {
+        // 条目不存在（ERROR_FILE_NOT_FOUND）或读取失败：不存在 → 需要重写（返回 false）；
+        // 其他错误 → 不动（返回 true）。用具体码区分。
+        if result == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+            return false;
+        }
+        tracing::warn!("自启动条目读取失败（Win32 error {}），跳过自愈", result.0);
+        return true;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let raw = String::from_utf16_lossy(&buf[..end]);
+    let current = match std::env::current_exe() {
+        Ok(p) => p.to_string_lossy().to_string(),
+        Err(_) => return true,
+    };
+    match parse_run_entry_path(&raw) {
+        Some(registered) => registered.eq_ignore_ascii_case(&current),
+        None => false,
+    }
 }
 
 #[tauri::command]
@@ -1357,6 +1687,107 @@ pub fn save_settings(
 /// 不可能阻塞 60 秒，因此超过该值只可能是睡眠/跳变，不会误伤「循环只是慢了几拍」。
 const TICK_GAP_SECS: i64 = 60;
 
+/// v1.3.0（P7-C）：采样循环内使用提醒判定的上下文（DB 汇总缓存 + 拍计数）。
+struct ReminderLoopCtx {
+    tick_index: u32,
+    cache: Option<ReminderUsageCache>,
+}
+
+/// 已落库用量汇总缓存（每 30 拍 ≈ 60s 刷新一次，避免每拍查库）。
+struct ReminderUsageCache {
+    date: String,
+    total_seconds: i64,
+    per_app: std::collections::HashMap<String, i64>,
+}
+
+/// 查询本地日期 + 当前设备的已落库用量汇总；失败返回 None（调用方保留旧缓存）。
+fn refresh_reminder_usage(state: &AppState, date: &str) -> Option<ReminderUsageCache> {
+    let total_seconds = match state.db.reminder_day_total(date, &state.device_id) {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::warn!(error = %err, "使用提醒：查询今日总时长失败");
+            return None;
+        }
+    };
+    let per_app = match state.db.reminder_day_per_app(date, &state.device_id) {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::warn!(error = %err, "使用提醒：查询今日分应用时长失败");
+            return None;
+        }
+    };
+    Some(ReminderUsageCache {
+        date: date.to_string(),
+        total_seconds,
+        per_app,
+    })
+}
+
+/// v1.3.0（P7-C）：每拍调用一次的使用提醒判定。
+///
+/// 锁顺序：先读配置缓存（RwLock 短持），再取 `tracking` → `current` 快照并立即释放，
+/// 然后才查库（每 30 拍一次）→ 与采样写库路径无互相等待。
+fn tick_reminder(state: &Arc<AppState>, now: DateTime<Local>, ctx: &mut ReminderLoopCtx) {
+    let date = now.format("%Y-%m-%d").to_string();
+    // DB 汇总：跨天必刷，其余每 30 拍（约 60s）刷新一次
+    let need_refresh = ctx
+        .cache
+        .as_ref()
+        .map(|c| c.date != date)
+        .unwrap_or(true)
+        || ctx.tick_index % 30 == 0;
+    if need_refresh {
+        if let Some(cache) = refresh_reminder_usage(state, &date) {
+            ctx.cache = Some(cache);
+        }
+    }
+    ctx.tick_index = ctx.tick_index.wrapping_add(1);
+
+    let cfg = crate::reminder::current_config(state);
+    // active 内存态：仅「追踪开启 + 有当前会话 + 未暂停（有前台）」算连续使用中
+    // （v1.3.0 审查 G5：active_seconds 用「今日有效」口径——扣空闲尾部 + 截断到今日零点）
+    let (active_process, active_seconds) = {
+        let tracking_now = *state.tracking.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = state.current.lock().unwrap_or_else(|e| e.into_inner());
+        match (tracking_now, cur.as_ref()) {
+            (true, Some(a)) if a.paused_at.is_none() => (
+                Some(a.app.process_name.clone()),
+                active_effective_today_seconds(a, now),
+            ),
+            (true, Some(a)) => (None, active_effective_today_seconds(a, now)),
+            _ => (None, 0),
+        }
+    };
+    let cache = ctx.cache.as_ref().filter(|c| c.date == date);
+    let snap = crate::reminder::UsageSnapshot {
+        date,
+        total_seconds: cache.map(|c| c.total_seconds).unwrap_or(0),
+        per_app: cache.map(|c| c.per_app.clone()).unwrap_or_default(),
+        active_process,
+        active_seconds,
+    };
+    let fired = {
+        let mut rt = state
+            .reminder_runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fired = crate::reminder::step(&cfg, &mut rt, &snap, SAMPLE_INTERVAL as i64);
+        // 运行态持久化：仅在触发 / 跨天 / 重置等变化时写盘一次（不每拍写）
+        rt.persist_if_dirty(&state.db);
+        fired
+    };
+    if fired.is_empty() {
+        return;
+    }
+    let Some(app) = state.app_handle.get() else {
+        tracing::warn!("使用提醒已触发但缺少 AppHandle，无法发送通知");
+        return;
+    };
+    for item in &fired {
+        crate::reminder::dispatch_fired(app, item);
+    }
+}
+
 async fn sampling_loop(state: Arc<AppState>) {
     let mut ticker = tokio::time::interval(StdDuration::from_secs(SAMPLE_INTERVAL));
     let mut last_summary_minute: Option<i64> = None;
@@ -1377,6 +1808,11 @@ async fn sampling_loop(state: Arc<AppState>) {
     // 进程整体冻结、不产生任何 tick；唤醒后的第一拍里「会话起点→现在」会把**整段睡眠
     // 时长**计进当前应用（idle 扣减只裁尾部空闲，裁不了中间空洞）。
     let mut last_tick_wall: Option<DateTime<Local>> = None;
+    // v1.3.0（P7-C）：使用提醒判定上下文（DB 汇总缓存 + 拍计数）
+    let mut reminder_ctx = ReminderLoopCtx {
+        tick_index: 0,
+        cache: None,
+    };
     loop {
         ticker.tick().await;
         let _tick = state
@@ -1434,6 +1870,8 @@ async fn sampling_loop(state: Arc<AppState>) {
                         );
                     }
                 }
+                // v1.3.0（P7-C）：无前台也算「非 active」拍，需要推进连续使用空闲计时
+                tick_reminder(&state, now, &mut reminder_ctx);
                 continue;
             }
             Err(e) => {
@@ -1443,6 +1881,8 @@ async fn sampling_loop(state: Arc<AppState>) {
                     tracing::warn!(error = %key, "采集前台应用失败");
                     last_fg_err = Some(key);
                 }
+                // v1.3.0（P7-C）：采集异常拍同样推进提醒判定（按当前 active 快照）
+                tick_reminder(&state, now, &mut reminder_ctx);
                 continue;
             }
         };
@@ -1480,6 +1920,8 @@ async fn sampling_loop(state: Arc<AppState>) {
                 // 若锁屏前已经处于无前台状态，暂停区间同样不能计入使用时长。
                 finalize_active_session(&state, &active, active.paused_at.unwrap_or(now));
             }
+            // v1.3.0（P7-C）：锁屏 / 登录界面按非 active 推进提醒判定
+            tick_reminder(&state, now, &mut reminder_ctx);
             continue;
         }
 
@@ -1533,6 +1975,8 @@ async fn sampling_loop(state: Arc<AppState>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if !*state.tracking.lock().unwrap_or_else(|e| e.into_inner()) {
+            // v1.3.0（P7-C）：追踪关闭的拍同样推进提醒判定（快照会按非 active 处理）
+            tick_reminder(&state, now, &mut reminder_ctx);
             continue;
         }
         let (to_finalize, pause_end) = {
@@ -1577,6 +2021,7 @@ async fn sampling_loop(state: Arc<AppState>) {
                     Ok(id) => id,
                     Err(e) => {
                         tracing::error!(error = %e, process = %fg.process_name, name = %fg.name, "upsert_app 失败，跳过本 tick");
+                        tick_reminder(&state, now, &mut reminder_ctx);
                         continue;
                     }
                 };
@@ -1614,6 +2059,8 @@ async fn sampling_loop(state: Arc<AppState>) {
                 }
             }
         }
+        // v1.3.0（P7-C）：正常拍末尾做一次使用提醒判定
+        tick_reminder(&state, now, &mut reminder_ctx);
     }
 }
 
@@ -2159,37 +2606,33 @@ async fn fetch_latest_release() -> Result<(String, String, String), String> {
 const GITEE_RELEASES_API: &str =
     "https://gitee.com/api/v5/repos/create100/screentime-pro/releases?page=1&per_page=20";
 
-/// 从 Gitee 镜像取最新**应用**版本。
+/// Gitee release 条目（镜像侧）。
 ///
-/// ⚠️ 这里有个必须防的坑：本仓库 Gitee 侧的第一个 release 是 **`ocr-runtime`**
-/// （`prerelease: true`）—— 它是 OCR 运行库的下载源，不是应用版本。不过滤的话镜像
-/// 会把 `ocr-runtime` 当成最新版，前端弹出「发现新版本 ocr-runtime」的死链。
-/// 双重过滤：`prerelease == true` 直接跳过；`tag_name` 必须过 `is_version_tag`。
-async fn fetch_gitee_latest(client: &reqwest::Client) -> Result<(String, String, String), String> {
-    #[derive(serde::Deserialize)]
-    struct GiteeRelease {
-        #[serde(default)]
-        tag_name: String,
-        #[serde(default)]
-        body: Option<String>,
-        #[serde(default)]
-        prerelease: bool,
-    }
+/// v1.2.17：从 `fetch_gitee_latest` 内部提升到模块级，供 `select_latest_gitee_release`
+/// 纯函数与单元测试复用。
+#[derive(serde::Deserialize)]
+struct GiteeRelease {
+    #[serde(default)]
+    tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
+}
 
-    let resp = client
-        .get(GITEE_RELEASES_API)
-        .send()
-        .await
-        .map_err(|e| format!("镜像请求失败: {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("镜像返回 HTTP {}", resp.status().as_u16()));
-    }
-    let list: Vec<GiteeRelease> = resp
-        .json()
-        .await
-        .map_err(|e| format!("镜像 JSON 解析失败: {}", e))?;
-
-    for r in &list {
+/// 从镜像条目里选**最新**的应用版本（纯函数，可测）。
+///
+/// v1.2.17 修复：旧实现取「列表第一条合法版本」，隐含假设 Gitee 按时间倒序返回。
+/// 实测本仓库 API 顺序是 `ocr-runtime → v1.2.10 → v1.2.12`（**非时间序**）——
+/// 只同步到 v1.2.12 的镜像会返回 v1.2.10；将来补同步 v1.2.16 后若排在中段同样漏。
+/// 现改为遍历全部条目，用 `semver_gt` 取最大版本（比较规则与三通道上游一致：
+/// 任一侧非法即保守不更新）。
+///
+/// 过滤规则不变：`prerelease == true` 跳过（ocr-runtime 是 OCR 运行库下载源）；
+/// `tag_name` 必须过 `is_version_tag`。
+fn select_latest_gitee_release(list: &[GiteeRelease]) -> Option<(String, String, String)> {
+    let mut best: Option<(String, String, String)> = None;
+    for r in list {
         if r.prerelease {
             // 资源型 release（ocr-runtime）走这条 —— 记 info 便于事后核对跳过是否符合预期
             tracing::info!(tag = %r.tag_name, "检查更新：镜像条目为预发布/资源包，跳过");
@@ -2206,12 +2649,47 @@ async fn fetch_gitee_latest(client: &reqwest::Client) -> Result<(String, String,
         // 排查提示：该地址对 curl 默认 UA 会收到 302（Gitee 对非浏览器 UA 降级），
         // 用浏览器 UA 请求才是 200 text/html —— 本 URL 只交给系统默认浏览器打开，不受影响。
         let url = format!("https://gitee.com/create100/screentime-pro/releases/tag/{tag}");
-        return Ok((version, url, r.body.clone().unwrap_or_default()));
+        let candidate = (version, url, r.body.clone().unwrap_or_default());
+        let is_newer = match &best {
+            // 严格更大才替换；相等/更小保持既有 best（遍历序稳定）
+            Some(b) => semver_gt(&candidate.0, &b.0),
+            None => true,
+        };
+        if is_newer {
+            best = Some(candidate);
+        }
     }
-    Err(format!(
-        "镜像 {} 条 release 中没有一个合法版本号",
-        list.len()
-    ))
+    best
+}
+
+/// 从 Gitee 镜像取最新**应用**版本。
+///
+/// ⚠️ 这里有个必须防的坑：本仓库 Gitee 侧的第一个 release 是 **`ocr-runtime`**
+/// （`prerelease: true`）—— 它是 OCR 运行库的下载源，不是应用版本。不过滤的话镜像
+/// 会把 `ocr-runtime` 当成最新版，前端弹出「发现新版本 ocr-runtime」的死链。
+/// 双重过滤：`prerelease == true` 直接跳过；`tag_name` 必须过 `is_version_tag`。
+/// v1.2.17：选版逻辑抽到 `select_latest_gitee_release`（取 semver 最大而非列表第一条）。
+async fn fetch_gitee_latest(client: &reqwest::Client) -> Result<(String, String, String), String> {
+    let resp = client
+        .get(GITEE_RELEASES_API)
+        .send()
+        .await
+        .map_err(|e| format!("镜像请求失败: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("镜像返回 HTTP {}", resp.status().as_u16()));
+    }
+    let list: Vec<GiteeRelease> = resp
+        .json()
+        .await
+        .map_err(|e| format!("镜像 JSON 解析失败: {}", e))?;
+
+    match select_latest_gitee_release(&list) {
+        Some(found) => Ok(found),
+        None => Err(format!(
+            "镜像 {} 条 release 中没有一个合法版本号",
+            list.len()
+        )),
+    }
 }
 
 /// 校验 release tag 是否是版本号：可选 `v`/`V` 前缀，2~3 段数字，可带 `-beta` / `+build` 后缀。
@@ -2594,7 +3072,7 @@ pub struct StatusBarConfig {
     // 44px 胶囊并叠加系统材质（macOS 26 = NSGlassEffectView 含折射；
     // Win10 1809+/11 = DWM Acrylic；其余平台不支持，前端置灰）。
     // 默认 false —— 保持既有视觉，用户主动升级观感；也避免老机器默认吃材质开销。
-    // 只影响 `float` 窗口，pet / capture 等窗口不受任何影响。
+    // 只影响 `float` 窗口，capture 等窗口不受任何影响。
     pub float_glass: bool,
 }
 
@@ -2853,12 +3331,13 @@ pub fn get_system_metrics(state: tauri::State<'_, Arc<AppState>>) -> MetricsOut 
 #[cfg(test)]
 mod tests {
     use super::{
-        active_session_seconds, anchored_period_ranges, clean_keyboard_reason, display_date,
-        fill_keyboard_days, fill_period_days, is_idle_screen_process, is_version_tag,
-        last_input_from_idle, parse_atom_latest_release, pause_active_session,
-        resolve_no_foreground_pause, semver_gt, ActiveSession, MIN_SESSION_SECS,
+        active_session_seconds, anchored_period_ranges, clean_keyboard_reason, csv_escape,
+        display_date, fill_keyboard_days, fill_period_days, is_idle_screen_process, is_version_tag,
+        last_input_from_idle, parse_atom_latest_release, parse_run_entry_path,
+        pause_active_session, resolve_no_foreground_pause, select_latest_gitee_release, semver_gt,
+        write_daily_csv, write_sessions_csv, ActiveSession, CsvScope, GiteeRelease, MIN_SESSION_SECS,
     };
-    use crate::db::{KeyboardDay, KeyboardStatsOut, PeriodDay};
+    use crate::db::{CsvDailyRow, CsvSessionRow, KeyboardDay, KeyboardStatsOut, PeriodDay};
     use crate::tracker::RawApp;
     use chrono::{NaiveDate, NaiveDateTime};
 
@@ -2870,6 +3349,122 @@ mod tests {
 
     fn dt(value: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").expect("测试时间必须有效")
+    }
+
+    // ===== v1.3.0（P7-D）：CSV 导出 =====
+
+    #[test]
+    fn csv_escape_quotes_only_when_required() {
+        assert_eq!(csv_escape(None), "");
+        assert_eq!(csv_escape(Some("")), "");
+        assert_eq!(csv_escape(Some("plain")), "plain");
+        assert_eq!(csv_escape(Some("中文标题")), "中文标题");
+        assert_eq!(csv_escape(Some("a,b")), "\"a,b\"");
+        assert_eq!(csv_escape(Some("say \"hi\"")), "\"say \"\"hi\"\"\"");
+        assert_eq!(csv_escape(Some("line1\nline2")), "\"line1\nline2\"");
+        assert_eq!(csv_escape(Some("cr\rhere")), "\"cr\rhere\"");
+    }
+
+    #[test]
+    fn csv_escape_neutralizes_spreadsheet_formula_prefixes() {
+        // v1.3.0（审查 G7）：网页可把标题设成公式，导出 CSV 被 Excel/WPS 打开时被求值
+        assert_eq!(csv_escape(Some("=HYPERLINK(\"x\")")), "'\"=HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(csv_escape(Some("=1+1")), "'=1+1");
+        assert_eq!(csv_escape(Some("+cmd")), "'+cmd");
+        assert_eq!(csv_escape(Some("-1+1")), "'-1+1");
+        assert_eq!(csv_escape(Some("@SUM(A1)")), "'@SUM(A1)");
+        // 前导空白不算安全：去空白后仍以公式前缀开头同样净化
+        assert_eq!(csv_escape(Some("  =x")), "'  =x");
+        // 普通文本（含数字开头 / 含 @ 但不在首位）不净化
+        assert_eq!(csv_escape(Some("2026 报表")), "2026 报表");
+        assert_eq!(csv_escape(Some("user@example.com")), "user@example.com");
+        // 引号包裹 + 公式前缀同时存在：两者都要生效
+        assert_eq!(csv_escape(Some("=a,b")), "'\"=a,b\"");
+    }
+
+    #[test]
+    fn csv_scope_accepts_only_known_scopes() {
+        assert_eq!(CsvScope::parse("sessions").expect("sessions 合法").as_str(), "sessions");
+        assert_eq!(CsvScope::parse("daily").expect("daily 合法").as_str(), "daily");
+        assert!(CsvScope::parse("apps").is_err(), "未实现的范围必须拒绝");
+        assert!(CsvScope::parse("SESSIONS").is_err(), "范围必须精确匹配");
+        assert!(CsvScope::parse("../x").is_err(), "任意字符串不得进入文件名");
+    }
+
+    #[test]
+    fn sessions_csv_has_bom_header_and_escaped_rows() {
+        let rows = vec![CsvSessionRow {
+            date: "2026-12-25".to_string(),
+            start_at: "2026-12-25T10:00:00+08:00".to_string(),
+            end_at: "2026-12-25T10:10:00+08:00".to_string(),
+            duration_seconds: 600,
+            app_name: "微信".to_string(),
+            process_name: "WeChat.exe".to_string(),
+            category_id: "social".to_string(),
+            device: "dev-a".to_string(),
+            window_title: Some("Chat, \"secret\"\nline".to_string()),
+        }];
+        let mut out = Vec::new();
+        write_sessions_csv(&mut out, &rows).expect("写会话 CSV");
+        assert!(out.starts_with(&[0xEF, 0xBB, 0xBF]), "必须带 UTF-8 BOM");
+        let text = String::from_utf8(out).expect("CSV 必须为 UTF-8");
+        let body = text.strip_prefix('\u{feff}').expect("去掉 BOM 后取正文");
+        assert!(body.starts_with(
+            "date,start_at,end_at,duration_seconds,app_name,process_name,category_id,device,window_title\r\n"
+        ));
+        assert!(
+            body.contains(
+                "2026-12-25,2026-12-25T10:00:00+08:00,2026-12-25T10:10:00+08:00,600,微信,WeChat.exe,social,dev-a,\"Chat, \"\"secret\"\"\nline\"\r\n"
+            ),
+            "实际输出：{body}"
+        );
+    }
+
+    #[test]
+    fn daily_csv_writes_header_even_when_empty_and_escapes_names() {
+        let mut empty = Vec::new();
+        write_daily_csv(&mut empty, &[]).expect("写空日汇总");
+        let empty_text = String::from_utf8(empty).expect("UTF-8");
+        assert_eq!(
+            empty_text.strip_prefix('\u{feff}').expect("带 BOM"),
+            "date,app_name,process_name,category_id,device,total_seconds,session_count\r\n",
+            "空库也必须产出表头"
+        );
+
+        let rows = vec![CsvDailyRow {
+            date: "2026-12-25".to_string(),
+            app_name: "A,B \"C\"".to_string(),
+            process_name: "ab.exe".to_string(),
+            category_id: "other".to_string(),
+            device: "dev-a".to_string(),
+            total_seconds: 900,
+            session_count: 2,
+        }];
+        let mut out = Vec::new();
+        write_daily_csv(&mut out, &rows).expect("写日汇总");
+        let text = String::from_utf8(out).expect("UTF-8");
+        assert!(text.contains(
+            "2026-12-25,\"A,B \"\"C\"\"\",ab.exe,other,dev-a,900,2\r\n"
+        ));
+    }
+
+    #[test]
+    fn csv_escape_keeps_plain_none_title_as_empty_field() {
+        let rows = vec![CsvSessionRow {
+            date: "2026-12-25".to_string(),
+            start_at: "2026-12-25T09:00:00+08:00".to_string(),
+            end_at: "2026-12-25T09:05:00+08:00".to_string(),
+            duration_seconds: 300,
+            app_name: "Terminal".to_string(),
+            process_name: "terminal".to_string(),
+            category_id: "development".to_string(),
+            device: "dev-a".to_string(),
+            window_title: None,
+        }];
+        let mut out = Vec::new();
+        write_sessions_csv(&mut out, &rows).expect("写会话 CSV");
+        let text = String::from_utf8(out).expect("UTF-8");
+        assert!(text.ends_with("development,dev-a,\r\n"), "None 标题应为空字段");
     }
 
     fn date(value: &str) -> NaiveDate {
@@ -3471,5 +4066,72 @@ mod tests {
         let got = parse_atom_latest_release(xml).expect("合法版本 tag 应能解析");
         assert_eq!(got.0, "1.2.8", "返回的版本号不带 v 前缀");
         assert_eq!(got.1, "https://github.com/x/y/releases/tag/v1.2.8");
+    }
+
+    fn gitee_entry(tag: &str, prerelease: bool) -> GiteeRelease {
+        GiteeRelease {
+            tag_name: tag.to_string(),
+            body: None,
+            prerelease,
+        }
+    }
+
+    /// v1.2.17：镜像选版必须取 semver 最大者，而不是「列表第一条」。
+    /// 数据取自 2026-12-05 实测的 Gitee API 返回顺序（非时间序）：
+    /// 旧实现会返回 v1.2.10，漏掉排在后面的 v1.2.12。
+    #[test]
+    fn gitee_mirror_picks_max_semver_not_first_entry() {
+        let list = vec![
+            gitee_entry("ocr-runtime", true),
+            gitee_entry("v1.2.10", false),
+            gitee_entry("v1.2.12", false),
+        ];
+        let got = select_latest_gitee_release(&list).expect("存在合法版本条目");
+        assert_eq!(got.0, "1.2.12", "必须选中列表中版本号最大的条目");
+        assert_eq!(
+            got.1,
+            "https://gitee.com/create100/screentime-pro/releases/tag/v1.2.12"
+        );
+    }
+
+    /// 全部条目都是资源包 / 非版本号时必须返回 None（上层报「没有合法版本号」）。
+    #[test]
+    fn gitee_mirror_returns_none_when_no_version_entry() {
+        let list = vec![gitee_entry("ocr-runtime", true), gitee_entry("docs", false)];
+        assert!(select_latest_gitee_release(&list).is_none());
+    }
+
+    /// v1.2.17：HKCU Run 值解析 —— 带引号丢参数 / 无引号按 `.exe` 边界截断 / 空值返回 None。
+    #[test]
+    fn parse_run_entry_extracts_exe_path() {
+        assert_eq!(
+            parse_run_entry_path(r#""C:\a b\app.exe" --auto-run"#),
+            Some(r"C:\a b\app.exe".to_string())
+        );
+        assert_eq!(
+            parse_run_entry_path(r#""E:\x\y\screentime-pro.exe""#),
+            Some(r"E:\x\y\screentime-pro.exe".to_string())
+        );
+        assert_eq!(
+            parse_run_entry_path("C:\\plain\\app.exe --flag"),
+            Some("C:\\plain\\app.exe".to_string())
+        );
+        assert_eq!(
+            parse_run_entry_path("C:\\plain\\app.exe"),
+            Some("C:\\plain\\app.exe".to_string())
+        );
+        // auto-launch 写值不加引号：路径含空格时必须靠 `.exe` 边界切出路径，
+        // 只按 ` --` 截断会把整串当路径 → 每次启动都判不匹配并重写。
+        assert_eq!(
+            parse_run_entry_path("C:\\Program Files\\App\\app.exe --flag"),
+            Some("C:\\Program Files\\App\\app.exe".to_string())
+        );
+        assert_eq!(
+            parse_run_entry_path("C:\\Program Files\\App\\app.exe"),
+            Some("C:\\Program Files\\App\\app.exe".to_string())
+        );
+        assert_eq!(parse_run_entry_path(""), None);
+        assert_eq!(parse_run_entry_path("   "), None);
+        assert_eq!(parse_run_entry_path(r#""""#), None);
     }
 }

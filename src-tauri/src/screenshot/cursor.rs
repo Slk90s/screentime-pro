@@ -4,16 +4,14 @@
 //!
 //! ## 为什么独立成模块
 //! v1.2.0 引入「鼠标所在屏截图」（微信式：Alt+A 截鼠标停靠的那块屏）。判断
-//! 「光标落在哪块屏」需要全局光标坐标，而 `pet/hit_mask.rs` 里已有一份平台
-//! 专属实现 —— 但那套的返回口径是**统一换算到逻辑坐标**（供窗口本地命中用），
-//! 与本模块需要的**平台原生坐标系**不同：
+//! 「光标落在哪块屏」需要全局光标坐标。这里要的是**平台原生坐标系**，而不是
+//! Tauri 的逻辑坐标：
 //!   - `Monitor::x()/y()` / `Monitor::from_point()` 在三平台各自用**原生**坐标：
 //!     Windows `GetCursorPos`/`dmPosition` = 物理像素；macOS `CGEventGetLocation`/
 //!     `CGDisplayBounds` = 点（points）；Linux X11 root 窗口 = 逻辑像素。
-//!   - `hit_mask.rs` 的 `cursor_logical` 为了「除以 scale 对齐 Tauri 逻辑坐标」，
-//!     Windows 分支会被多除一次 scale，与 `Monitor` 的物理像素口径对不上。
-//! 这里新开一份**不除 scale、原样返回平台原生坐标**的实现，专供「点→屏」判定；
-//! `pet/hit_mask.rs` 那份保持不变（职责不同，别合并）。
+//!   - 若把光标坐标「除以 scale 对齐 Tauri 逻辑坐标」，Windows 分支会与
+//!     `Monitor` 的物理像素口径对不上（多除一次 scale）。
+//! 所以这里是一份**不除 scale、原样返回平台原生坐标**的实现，专供「点→屏」判定。
 //!
 //! ## 坐标系约定（关键）
 //! 本模块返回的值必须与 `xcap::Monitor` / screencapturekit `SCDisplay` 的几何
@@ -25,7 +23,7 @@
 //!   - Linux：X11 `query_pointer` 的 `root_x/root_y` 是**根窗口像素**（= 逻辑像素）；
 //!     `xcap::Monitor::from_point` 内部 `x * scale_factor` 再与 RandR 输出（像素）
 //!     比对，说明它期望**逻辑像素**入参。同空间 ✓（无需换算）。
-//! 三平台都是「原样透传」即可，这正是本模块与 `hit_mask.rs` 的本质区别。
+//! 三平台都是「原样透传」即可。
 //!
 //! 修改历史：
 //!   - 2026-10-17 @v1.2.0: 初始创建 —— 平台原生坐标的全局光标位置。

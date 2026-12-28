@@ -1,6 +1,8 @@
-<!--
+<!-- 
   设计思路：集中管理分类规则的展示、新增、编辑、删除和历史重算，以弹窗承载编辑并保留失败现场。
   修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+            2026-12-28 @v1.3.0: 调整 - embedded 返回按钮改用全局 .subpage-back 统一样式（src/style.css），
+            与标题脱敏 / 使用提醒二级页一致；删除本地 .back-btn 样式。
 -->
 <template>
   <!-- 分类规则管理视图
@@ -12,7 +14,7 @@
     <section class="card">
       <div class="head">
         <div class="head-title">
-          <button v-if="embedded" class="back-btn" @click="emit('close')">← {{ t("rules.backToSettings") }}</button>
+          <button v-if="embedded" class="subpage-back" @click="emit('close')"><span class="arrow">←</span> {{ t("rules.backToSettings") }}</button>
           <h3>{{ t("rules.title") }}</h3>
         </div>
         <div class="head-actions">
@@ -522,7 +524,7 @@ onMounted(loadAll);
 /* 头部操作区 */
 .head-title { display: flex; align-items: center; gap: 10px; }
 .head-title h3 { margin: 0; }
-.back-btn { border: none; background: transparent; color: var(--brand); cursor: pointer; padding: 0; white-space: nowrap; }
+/* 返回按钮样式统一走全局 .subpage-back（src/style.css，v1.3.0），此处不再本地覆盖 */
 .head-actions { flex-wrap: wrap; justify-content: flex-end; }
 .rule-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .rule-search { flex: 1; max-width: 360px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
@@ -569,7 +571,8 @@ onMounted(loadAll);
   background: var(--card, #fff);
   color: var(--text, #1f2937);
 }
-button {
+/* 基础按钮样式；排除统一返回按钮 .subpage-back（走全局样式，避免被本规则特异度覆盖） */
+button:not(.subpage-back) {
   border: 1px solid var(--border, #e5e7eb);
   background: var(--card, #fff);
   padding: 6px 14px;

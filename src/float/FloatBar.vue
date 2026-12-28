@@ -3,9 +3,9 @@
   悬浮指标条窗口（v0.7.6 引入，v0.7.7 重做）：透明置顶无边框 webview，1Hz 显示系统指标。
 
   设计：
-  - 由 App.vue 按 webview label === 'float' 分流渲染（与 pet / pet-menu 同模式）
-  - onMounted 局部把 html/body/#app 背景设为 transparent（学 PetMenuWindow.vue，
-    只动本 webview 文档，绝不用全局 CSS，避免污染主窗口——见 beta.17 回归根因）
+  - 由 App.vue 按 webview label === 'float' 分流渲染
+  - onMounted 局部把 html/body/#app 背景设为 transparent
+    （只动本 webview 文档，绝不用全局 CSS，避免污染主窗口——见 beta.17 回归根因）
   - 数据：1Hz invoke get_status_bar_config + get_system_metrics（与托盘采样独立，
     多一组轻量 IPC，代价可忽略）；show_cpu / show_mem / show_disk / show_net 与托盘共用配置
   - 拖拽：整条都是拖拽区，OS 原生移动；等系统左键释放后读
@@ -37,7 +37,7 @@
   - 2026-09-17 @v0.8.2: 尾部新增「截图」按钮。可见 = 截图开启 && 浮窗开启（cfg 1Hz
       轮询自动联动，设置页翻转开关 ≤1s 生效，无新增 IPC/事件）；pointerdown.stop
       防止点按钮误触发整条拖拽；点击走 screenshot_trigger（与快捷键同路径），
-      begin_capture 会先隐藏 pet/float 再抓屏、结束后自动恢复。配置来源：StatusBarConfig
+      begin_capture 会先隐藏 float 再抓屏、结束后自动恢复。配置来源：StatusBarConfig
       新增 screenshot_enabled 字段（权威源仍是 screenshot 模块的 screenshot_enabled 键，
       set_status_bar_config 用 DB 权威值兜底，防设置页旧快照回写）。
   - 2026-10-17 @v1.2.0: 移除 - 取消浮窗尾部「重复上次区域」按钮（v1.1.0 引入的
@@ -725,7 +725,7 @@ function fmtRate(bps: number): string {
 /**
  * v0.8.2：浮窗一键截图。与快捷键 / 设置页「立即截图」完全同路径（screenshot_trigger）：
  * Rust 侧 enabled=false 时直接忽略（按钮此时本就隐藏，双保险）；
- * begin_capture 会先隐藏 pet/float 再抓屏，提交/取消后自动恢复，无需本组件清理。
+ * begin_capture 会先隐藏 float 再抓屏，提交/取消后自动恢复，无需本组件清理。
  */
 async function onShot(): Promise<void> {
   try {
@@ -998,7 +998,7 @@ async function tick(): Promise<void> {
 }
 
 onMounted(async () => {
-  // 局部透明（学 PetMenuWindow.vue：只改本 webview 的 html/body/#app，不用全局 CSS）
+  // 局部透明（只改本 webview 的 html/body/#app，不用全局 CSS）
   const els = [document.documentElement, document.body, document.getElementById("app")].filter(
     (el): el is HTMLElement => el != null,
   );

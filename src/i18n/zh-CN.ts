@@ -1,6 +1,16 @@
 /**
  * 设计思路：以语义化英文键组织中文词条，作为默认语言及缺失翻译的回退词表。
- * 修改历史：2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
+ * 修改历史：
+ *   2026-12-28 @v1.3.0: 调整 - 规则二级编辑页：新增 titleMaskCount / titleMaskEditorDesc /
+ *     reminderCount / reminderEditorDesc（4 键），diagHint 去 <strong> 标签改纯文本（Tooltip 渲染）；
+ *     总键数 607 → 611。
+ *   2026-12-28 @v1.3.0: 调整 - 设置页整理：rulesDesc 改写 + rulesCategorySub 新增，
+ *     删除失去引用的 titleMaskDesc / titleMaskRules（总键数 608 → 607）。
+ *   2026-12-28 @v1.3.0: 新增 - P7-A2 贴图钉住文案（shot.pinToScreen + pin.close 共 2 键）。
+ *   2026-12-28 @v1.3.0: 新增 - P7-C 使用提醒卡片与通知文案（settings.reminder* 29 键 + reminder.* 7 键）。
+ *   2026-12-26 @v1.3.0: 新增 - P7-B 窗口标题脱敏卡片文案（settings.titleMask* 共 24 键）。
+ *   2026-12-25 @v1.3.0: 新增 - P7-A1 截图标注「椭圆」「序号」按钮文案（shot.toolEllipse / shot.toolNumber）。
+ *   2026-11-03 @v1.2.12: 新增 - 补充文件头设计说明与修改历史。
  */
 // 中文词条（默认 / fallback）
 // key 为语义化英文，便于跨语言维护；值即界面展示文案。
@@ -194,10 +204,15 @@ export default {
     fullscreen: "全屏",
     undo: "撤销上一步",
     toolRect: "矩形",
+    // v1.3.0（P7-A1）：椭圆 + 序号标注
+    toolEllipse: "椭圆",
     toolArrow: "箭头",
     toolPen: "画笔",
     toolMosaic: "马赛克（打码）",
     toolText: "文字",
+    toolNumber: "序号",
+    // v1.3.0（P7-A2）：贴图钉住（口径①）
+    pinToScreen: "钉在桌面",
     ocr: "取字（本地识别）",
     ocrBusy: "识别中…",
     ocrEmpty: "没识别到文字，试试把选区缩小到文字所在区域",
@@ -376,7 +391,9 @@ export default {
     generalTitle: "通用",
     generalDesc: "设备信息与数据保留策略",
     rulesTitle: "分类规则",
-    rulesDesc: "管理应用自动归类，支持搜索和分页",
+    // v1.3.0：标题脱敏并入本板块，描述一并覆盖两类规则
+    rulesDesc: "管理应用自动归类与窗口标题脱敏；归类支持搜索和分页",
+    rulesCategorySub: "应用归类",
     rulesManage: "管理规则",
     rulesCount: "共 {n} 条规则",
     keyboardTitle: "键盘输入统计",
@@ -402,6 +419,73 @@ export default {
     backupHint:
       "把本机全量数据导出为 JSON 备份；或从其他设备导出的文件合并进来（按时间+应用+设备去重）。",
     export: "导出备份",
+    exportCsvSessions: "导出 CSV（会话明细）",
+    exportCsvDaily: "导出 CSV（日汇总）",
+    // v1.3.0（P7-B）：窗口标题脱敏（仅对新保存 / 新导入数据生效）
+    titleMaskTitle: "窗口标题脱敏",
+    titleMaskEnabled: "启用标题脱敏",
+    titleMaskScopeHint:
+      "说明：仅对开启后新采集写入的会话、实时显示的窗口标题与今后导入的数据生效；已有历史记录不会被回填改写。若分类规则依赖窗口标题，脱敏后基于标题的重算将看不到原文。",
+    titleMaskEmpty: "还没有规则。点击「添加规则」配置需要隐藏或打码的标题关键词。",
+    // v1.3.0：规则二级编辑页（主卡计数 + 入口）
+    titleMaskCount: "共 {n} 条规则",
+    titleMaskEditorDesc:
+      "按规则处理之后新保存的窗口标题与今后导入的数据；已有历史记录保持原样，不会被改写。",
+    titleMaskMatchLabel: "匹配方式",
+    titleMaskMatchContains: "包含",
+    titleMaskMatchEquals: "完全相等",
+    titleMaskMatchPrefix: "以…开头",
+    titleMaskMatchSuffix: "以…结尾",
+    titleMaskMatchRegex: "正则表达式",
+    titleMaskPatternPh: "要匹配的标题文本",
+    titleMaskActionLabel: "处理方式",
+    titleMaskActionHide: "整段隐藏",
+    titleMaskActionRedact: "命中片段替换为 ***",
+    titleMaskPatternHint: "规则按从上到下的顺序匹配，第一条命中即生效；匹配忽略大小写。",
+    titleMaskRuleEnabled: "启用该规则",
+    titleMaskRemove: "删除",
+    titleMaskAdd: "添加规则",
+    titleMaskSave: "保存脱敏设置",
+    titleMaskSaving: "保存中…",
+    titleMaskSaved: "脱敏设置已保存，将对之后的新记录生效。",
+    titleMaskEmptyPattern: "第 {n} 条规则的匹配值不能为空。",
+    // v1.3.0（P7-C）：使用提醒通知
+    reminderTitle: "使用提醒",
+    reminderDesc:
+      "应用在托盘常驻时，按每日总时长上限、单应用每日上限或连续使用时长弹出系统通知；同一规则同一天只提醒一次。",
+    reminderEnabled: "启用使用提醒",
+    reminderPlatformHint:
+      "系统通知受平台与权限影响：Windows 需安装版才显示 Toast，macOS 首次需授权通知，Linux 需桌面通知服务；发送失败时会降级为应用内提示。",
+    reminderRules: "提醒规则",
+    // v1.3.0：规则二级编辑页（主卡计数 + 入口）
+    reminderCount: "共 {n} 条规则",
+    reminderEditorDesc:
+      "同一规则同一天只提醒一次；修改后点击「保存提醒设置」生效。",
+    reminderEmpty: "还没有规则。点击「添加规则」设置每日总时长上限、单应用上限或连续使用休息提醒。",
+    reminderKindLabel: "提醒类型",
+    reminderKindDailyTotal: "每日总时长上限",
+    reminderKindAppDaily: "单应用每日上限",
+    reminderKindContinuous: "连续使用休息",
+    reminderMinutesLabel: "阈值（分钟）",
+    reminderMinutesUnit: "分钟",
+    reminderAppLabel: "目标应用",
+    reminderAppPlaceholder: "选择应用",
+    reminderBreakResetLabel: "休息重置",
+    reminderBreakResetHint:
+      "连续使用期间，若空闲达到「休息重置」分钟数即视为已休息：连续计时归零并可再次提醒（默认 5 分钟）。",
+    reminderRuleEnabled: "启用该规则",
+    reminderRemove: "删除",
+    reminderAdd: "添加规则",
+    reminderSave: "保存提醒设置",
+    reminderSaving: "保存中…",
+    reminderSaved: "提醒设置已保存。",
+    reminderMinutesInvalid: "第 {n} 条规则的阈值分钟数必须大于 0。",
+    reminderAppMissing: "第 {n} 条规则还没有选择目标应用。",
+    reminderBreakInvalid: "第 {n} 条规则的休息重置时间至少 1 分钟。",
+    reminderTest: "发送测试提醒",
+    reminderTesting: "发送中…",
+    reminderTestSent: "已发送测试通知，请查看系统通知中心。",
+    reminderTestFailed: "测试通知发送失败。",
     import: "导入合并",
     autoBackup: "自动备份（本地）",
     autoBackupDesc:
@@ -419,7 +503,7 @@ export default {
     backingUp: "备份中…",
     diag: "日志与诊断",
     diagHint:
-      "需要反馈问题？导出日志到桌面发给开发者即可。日志仅含错误摘要与应用切换统计，<strong>不含窗口标题 / 聊天内容 / 密码等敏感信息</strong>。",
+      "需要反馈问题？导出日志到桌面发给开发者即可。日志仅含错误摘要与应用切换统计，不含窗口标题 / 聊天内容 / 密码等敏感信息。",
     logSize: "当前日志占用：<strong>{size}</strong>（生产环境默认 15MB 上限，3 天滚动）",
     exportLogs: "导出日志到桌面",
     openLogDir: "打开日志目录",
@@ -448,6 +532,7 @@ export default {
     storage: "本地 SQLite · 零上传 · 隐私优先",
     storageLabel: "存储方式",
     exportedBackup: "已导出备份",
+    csvExported: "CSV 已导出",
     exportedMsg: "文件已保存到：\n{path}",
     logExported: "日志已导出",
     logExportedMsg: "文件已保存到：\n{path}\n\n可发给开发者辅助排查问题。",
@@ -499,6 +584,20 @@ export default {
     checkUpdateFailed: "检查更新失败",
     checkUpdateFailedMsg:
       "检查更新失败：{err}\n\n常见原因：网络不通 / GitHub 限流 / 仓库地址错误。",
+  },
+  // ===== v1.3.0（P7-C）：使用提醒通知（主窗 i18n 组文案，与 Rust 兜底文案语义一致）=====
+  reminder: {
+    notifyTitle: "使用提醒",
+    dailyTotalBody: "今日累计使用已达 {n} 分钟，注意休息。",
+    appDailyBody: "{app} 今日已使用 {n} 分钟。",
+    currentApp: "当前应用",
+    continuousBody: "已连续使用 {n} 分钟，建议起来活动一下。",
+    testTitle: "使用提醒（测试）",
+    testBody: "这是一条测试通知：到点提醒会在后台为你弹出。",
+  },
+  // ===== v1.3.0（P7-A2）：贴图钉住窗口（label='pin-*'）=====
+  pin: {
+    close: "关闭贴图",
   },
   rules: {
     title: "分类规则（自动归类引擎）",
@@ -640,90 +739,6 @@ export default {
       explainReady: "近 5 分钟共 {attempts} 次探测；失败率按同一窗口计算。",
       explainSampling: "抖动来自相邻探测样本，不是每秒连续平滑：预热每 2 秒采样，稳定后约每 10 秒，连续失败逐步退避至 60 秒。",
       explainLinkDown: "链路已断开，恢复连接后再继续质量探测。",
-    },
-  },
-  pet: {
-    settings: {
-      title: "桌宠",
-      enabled: "开启桌宠",
-      enabledDesc: "在桌面上显示一只可拖拽的桌宠",
-      open: "打开桌宠",
-      close: "关闭桌宠",
-      resetPos: "重置位置",
-      resetPosDesc: "把桌宠移回屏幕右下默认位置",
-      editor: "编辑表情",
-      skinTitle: "皮肤",
-      skinDesc: "切换桌宠外观（也支持右键桌宠 → 切换皮肤）",
-      skinNewBadge: "新",
-      on: "已开启",
-      off: "已关闭",
-    },
-    // v1.2.2: 皮肤描述本地化（manifest.description 是硬编码中文；设置页与右键菜单 tooltip 统一走这里，缺 key 回退 manifest 原文）
-    skins: {
-      "popmart-3d": {
-        desc: "潮玩 3D 卡：戴黄帽抱吉他的透明底熊猫浮在桌面，状态用表情浮层表达",
-      },
-      spiderman: {
-        desc: "红蓝战衣蛛网纹 Q 版英雄浮在桌面，6 帧呼吸微动态，状态用表情浮层表达",
-      },
-    },
-    state: {
-      idle: "待机",
-      working: "工作中",
-      developing: "开发中",
-      designing: "设计中",
-      gaming: "游戏中",
-      chatting: "聊天中",
-      meeting: "开会中",
-      listening: "听歌中",
-      shopping: "购物中",
-      eating: "吃饭中",
-      sleeping: "睡觉中",
-      slacking: "摸鱼中",
-      happy: "开心",
-      sad: "难过",
-      angry: "生气",
-      surprised: "惊讶",
-    },
-    feed: {
-      title: "喂食",
-      bamboo: "竹叶",
-      apple: "苹果",
-      candy: "糖果",
-      todayLimit: "今日已达喂食上限（5 次），明天再来吧",
-      success: "饱食度 +{n}",
-      full: "已经吃饱啦",
-      reaction: "好吃！",
-    },
-    menu: {
-      switchState: "切换表情",
-      autoMode: "跟随前台应用",
-      title: "桌宠菜单",
-    },
-    editor: {
-      title: "表情编辑器",
-      save: "保存",
-      reset: "重置全部",
-      resetConfirm: "确定要重置所有自定义表情吗？将恢复各状态的默认表情。",
-      preview: "预览",
-      saved: "已保存",
-      expression: "表情",
-      emojiPlaceholder: "输入 emoji，如 💼 ♥ ✨",
-      emojiHint: "留空则使用内置默认表情，支持多个 emoji。",
-      quickPick: "快速点选",
-      clearState: "恢复此状态默认",
-      previewTip: "实时预览当前皮肤的桌宠",
-      reactionTest: "点击反应",
-      reactionJump: "跳跃",
-      reactionSquash: "弹压",
-      reactionJolt: "抖动",
-      reactionWeb: "射蛛丝",
-      skinWebNote: "蜘蛛侠皮肤：单击桌宠会轮流触发 跳跃 / 弹压 / 抖动 / 射蛛丝",
-      idleTest: "待机小动作",
-      idleSwing: "荡丝",
-      idlePose: "摆 pose",
-      idleCrouch: "蹲防",
-      idleWeb: "射蛛丝",
     },
   },
 };

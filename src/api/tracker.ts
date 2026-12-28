@@ -2,7 +2,9 @@
  * tracker.ts
  * 设计思路：前端与 Rust 后端的通信封装。双模运行——Tauri 内通过 `invoke` 调用真实 Rust 命令，
  * 普通浏览器内（仅看 UI / 调试）自动走 `mock` 假数据，使前端可脱离 Rust 编译单独预览。
- * 修改历史：2026-11-03 @v1.2.12: 新增 - 清理无消费者命令并透传多盘字段。
+ * 修改历史：
+ *   2026-12-26 @v1.3.0: 新增 - P7-B 窗口标题脱敏配置 API（getTitleMaskConfig / setTitleMaskConfig）。
+ *   2026-11-03 @v1.2.12: 新增 - 清理无消费者命令并透传多盘字段。
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -37,6 +39,10 @@ import type {
   AutoUpdateInfo,
   Webview2Status,
   BackupConfig,
+  // v1.3.0（P7-B）：窗口标题脱敏配置
+  TitleMaskConfig,
+  // v1.3.0（P7-C）：使用提醒配置
+  ReminderConfig,
 } from "../types";
 import { mock } from "./mock";
 
@@ -156,6 +162,9 @@ export const tracker = {
   clearKeyboardStats: () => call<void>("clear_keyboard_stats"),
   exportAll: (deviceId?: string) =>
     call<ExportResult>("export_all", { deviceId: deviceId ?? null }),
+  /** v1.3.0（P7-D）：导出 CSV；scope = "sessions" 明细 | "daily" 日汇总。 */
+  exportCsv: (scope: "sessions" | "daily", deviceId?: string) =>
+    call<ExportResult>("export_csv", { scope, deviceId: deviceId ?? null }),
   backupAndPruneDevice: (deviceId: string) =>
     call<{ backup_path: string; deleted_count: number }>("backup_and_prune_device", {
       deviceId,
@@ -239,4 +248,14 @@ export const tracker = {
   // 纯探测、无副作用；设置页打开时调一次，用来决定玻璃开关是否置灰并给出原因。
   // 不缓存：用户可能中途换系统 / 升级 macOS，每次进设置页重查成本可忽略。
   getFloatGlassSupport: () => call<FloatGlassSupport>("float_glass_support"),
+  // ===== v1.3.0（P7-B）：窗口标题脱敏（仅对新保存 / 新导入数据生效，不改历史）=====
+  getTitleMaskConfig: () => call<TitleMaskConfig>("title_mask_get_config"),
+  setTitleMaskConfig: (config: TitleMaskConfig) =>
+    call<void>("title_mask_set_config", { config }),
+  // ===== v1.3.0（P7-C）：使用提醒通知 =====
+  getReminderConfig: () => call<ReminderConfig>("reminder_get_config"),
+  setReminderConfig: (config: ReminderConfig) =>
+    call<void>("reminder_set_config", { config }),
+  showReminderNotification: (title: string, body: string) =>
+    call<void>("reminder_show_notification", { title, body }),
 };
