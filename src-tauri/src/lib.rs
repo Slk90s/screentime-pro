@@ -141,6 +141,8 @@ pub struct AppState {
     pub app_handle: std::sync::OnceLock<tauri::AppHandle>,
     /// v1.3.0（P7-A2）：贴图钉住运行态（id 分配 / 载荷表 / 上限淘汰顺序）
     pub pin: screenshot::pin::PinState,
+    /// v1.3.4：滚动截长图运行态（Some = 会话激活；采样线程收尾时自清）
+    pub longshot: screenshot::longshot::LongshotState,
 }
 
 /// v0.7.6（2026-09-10）：托盘快捷开关菜单项句柄（setup 构建 tray 菜单后 manage）。
@@ -516,6 +518,8 @@ pub fn run() {
                 app_handle: std::sync::OnceLock::new(),
                 // v1.3.0（P7-A2）：贴图钉住运行态（空表；贴图不落库、不写历史）
                 pin: screenshot::pin::PinState::new(),
+                // v1.3.4：滚动截长图运行态（None = 未激活；采样线程收尾时自清）
+                longshot: screenshot::longshot::LongshotState::new(),
             });
             app.manage(app_state.clone());
             // ===== v0.8.0（2026-09-16）：截图状态 =====
@@ -1018,6 +1022,11 @@ pub fn run() {
             screenshot::pin::create_pin_window,
             screenshot::pin::take_pin_ready,
             screenshot::pin::close_pin_window,
+            // ===== v1.3.4：滚动截长图（手动滚动 + 后台采样拼接 + 控制浮窗）=====
+            screenshot::longshot::longshot_begin,
+            screenshot::longshot::longshot_finish,
+            screenshot::longshot::longshot_exit,
+            screenshot::longshot::longshot_take_result,
             // ===== v0.8.0（2026-09-16）：屏幕截图 =====
             screenshot::screenshot_get_config,
             screenshot::screenshot_set_config,

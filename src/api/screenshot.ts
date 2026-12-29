@@ -227,4 +227,29 @@ export const screenshot = {
   /** 关闭指定贴图（仅接受 pin- 前缀 label；返回是否实际处理） */
   closePin: (pinId: string): Promise<boolean> =>
     isTauri ? invoke<boolean>("close_pin_window", { pinId }) : Promise.resolve(true),
+
+  // ===== v1.3.4：滚动截长图（手动滚动 + 后台采样拼接 + 控制浮窗）=====
+
+  /**
+   * 进入长截图模式：遮罩窗整体鼠标穿透（滚轮直达页面），Rust 建控制浮窗并
+   * 启动后台采样线程（150ms 自适应降频，行哈希对齐拼接）。
+   * 选区传**物理像素**（相对冻结帧，前端按 payload.scale_factor 换算）。
+   */
+  beginLongshot: (
+    captureSeq: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): Promise<void> =>
+    invoke<void>("longshot_begin", { captureSeq, x, y, w: width, h: height }),
+
+  /** 结束长截图（出图）：采样线程停采拼接，完成后向遮罩窗发 `longshot-done`。 */
+  finishLongshot: (): Promise<void> => invoke<void>("longshot_finish"),
+
+  /** 取消长截图（放弃拼接，回到截图编辑状态）：向遮罩窗发 `longshot-exited`。 */
+  exitLongshot: (): Promise<void> => invoke<void>("longshot_exit"),
+
+  /** 拉取长截图结果（base64 PNG，一次性：读后即删临时文件）。 */
+  takeLongshotResult: (): Promise<string> => invoke<string>("longshot_take_result"),
 };

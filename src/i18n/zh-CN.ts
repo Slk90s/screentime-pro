@@ -238,6 +238,13 @@ export default {
     // longCapture / longDone / longCancel / longBusy / longProgress / longTentative）
     // 已于 v1.1.1（2026-10-17）**整体删除**：遮罩窗是 always_on_top 置顶窗，
     // 用户无法滚动它下方的目标页面，长图功能在现有架构内不可达。
+    // v1.3.4（2026-12-29）：长截图重启（手动滚动 + 后台采样拼接 + 控制浮窗，
+    // 旧架构死结的解除见 longshot.rs 模块头）；旧的 long* 命名不复用。
+    longshotBtn: "滚动截长图",
+    longshotTitle: "长截图进行中",
+    longshotProgress: "{n} 帧 · 已拼接 {h}px",
+    longshotWaiting: "滚动页面即可截取，完成后点 ✓",
+    longshotFinish: "完成长截图",
     // v1.1.0：延时截图悬浮倒计时（主窗右下角）
     countdownTip: "秒后开始截图",
     countdownCancel: "取消 (Esc)",

@@ -237,6 +237,14 @@ export default {
     // were **removed** in v1.1.1 (2026-10-17): the capture overlay is an
     // always-on-top window, so the user cannot scroll the page beneath it and the
     // feature is unreachable within the current overlay architecture.
+    // v1.3.4 (2026-12-29): long screenshot rebooted (manual scrolling + background
+    // sampling & stitching + control widget; see longshot.rs header for how the
+    // old architecture deadlock was resolved). Old long* keys are not reused.
+    longshotBtn: "Scrolling capture",
+    longshotTitle: "Long screenshot in progress",
+    longshotProgress: "{n} frames · {h}px stitched",
+    longshotWaiting: "Scroll the page to capture, click ✓ when done",
+    longshotFinish: "Finish long screenshot",
     countdownTip: "s until capture",
     countdownCancel: "Cancel (Esc)",
   },

@@ -26,6 +26,8 @@
 <template>
   <!-- v1.3.0（P7-A2）贴图钉住独立 webview 分支：pin-* 动态无边框置顶小窗 -->
   <PinWindow v-if="isPinWindow" />
+  <!-- v1.3.4 滚动截长图控制浮窗分支：longshot-ctl 无边框置顶小窗 -->
+  <LongshotCtl v-else-if="isLongshotCtl" />
   <!-- v0.7.6 悬浮指标条独立 webview 分支：透明置顶指标条（label='float'） -->
   <FloatBar v-else-if="isFloatWindow" />
   <!-- v0.8.0 截图遮罩独立 webview 分支：全屏透明遮罩 + QQ 式工具栏（label='capture'） -->
@@ -145,12 +147,14 @@ const isFloatWindow = currentLabel === "float";
 const isCaptureWindow = currentLabel === "capture";
 // v1.3.0（P7-A2）贴图钉住窗口检测：label 以 'pin-' 开头（动态 pin-N）时只渲染 PinWindow
 const isPinWindow = currentLabel.startsWith("pin-");
+// v1.3.4 滚动截长图控制浮窗检测：label = 'longshot-ctl'
+const isLongshotCtl = currentLabel === "longshot-ctl";
 // v1.2.11（整改 0.10）：三个窗口共用同一份 index.html，`App.vue` 对每个 webview
 // 都会挂载一次。下面 onMounted 那一整套（权限查询 / WebView2 检测 / 8 个事件监听 /
 // 自启检查 / start / 2s 轮询）**只有主窗需要**，其余窗口跑了既没人读结果，
 // 又会各自留下一个永不停歇的 2 秒定时器。
 // ⚠️ 非 Tauri（浏览器预览）时 currentLabel = ""，这里判定为主窗，行为不变。
-const isMainWindow = !isFloatWindow && !isCaptureWindow && !isPinWindow;
+const isMainWindow = !isFloatWindow && !isCaptureWindow && !isPinWindow && !isLongshotCtl;
 
 // v0.7.6：悬浮指标条分支
 import FloatBar from "./float/FloatBar.vue";
@@ -158,6 +162,8 @@ import FloatBar from "./float/FloatBar.vue";
 import CaptureOverlay from "./screenshot/CaptureOverlay.vue";
 // v1.3.0（P7-A2）：贴图钉住分支
 import PinWindow from "./screenshot/PinWindow.vue";
+// v1.3.4：滚动截长图控制浮窗分支
+import LongshotCtl from "./screenshot/LongshotCtl.vue";
 // v0.9.4：macOS 屏幕录制授权紧凑弹窗
 import PermissionDialog from "./screenshot/PermissionDialog.vue";
 import Dashboard from "./views/Dashboard.vue";

@@ -139,8 +139,8 @@
       </template>
     </div>
 
-    <!-- QQ 式工具栏 -->
-    <div v-if="box" class="bar" :style="barStyle" @pointerdown.stop>
+    <!-- QQ 式工具栏（长截图进行中隐藏：遮罩已穿透，交互都移到控制浮窗） -->
+    <div v-if="box && !longshotActive" class="bar" :style="barStyle" @pointerdown.stop>
       <button class="tb" :class="{ on: tool === 'rect' }" :title="t('shot.toolRect')" @click="pick('rect')">
         <svg viewBox="0 0 20 20" width="18" height="18"><rect x="3.5" y="4.5" width="13" height="11" rx="1.5" /></svg>
       </button>
@@ -218,6 +218,22 @@
           <path d="M9.9 11.6L7.2 8.9l1-1 3-.7" />
         </svg>
       </button>
+      <!-- v1.3.4：滚动截长图（lucide「gallery-vertical-end」——堆叠长图语义，
+           与撤销按钮同用 24 viewBox；进入后遮罩穿透 + 控制浮窗接管交互） -->
+      <button
+        class="tb"
+        :title="t('shot.longshotBtn')"
+        :disabled="selTooSmall || committing || pinning"
+        @click="startLongshot"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 7h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1" />
+          <path d="M2 7h1a1 1 0 0 0 1-1V5a1 1 0 0 1 1-1h4" />
+          <path d="M2 14h1a1 1 0 0 0 1-1v-1" />
+          <path d="M8 2v2a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1Z" />
+          <path d="M6 21h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" />
+        </svg>
+      </button>
       <button class="tb tb--cancel" :title="t('shot.cancel')" @click="cancel">
         <svg viewBox="0 0 20 20" width="18" height="18"><path d="M6 6l8 8M14 6l-8 8" /></svg>
       </button>
@@ -227,6 +243,17 @@
     </div>
 
     <div v-if="commitError" class="commit-error" role="alert" @pointerdown.stop>{{ commitError }}</div>
+
+    <!-- v1.3.4：长截图进行中横幅（穿透模式下遮罩窗只剩这块纯展示，交互在控制浮窗） -->
+    <div v-if="longshotActive" class="ls-banner" role="status">
+      <span class="ls-banner-title">{{ t("shot.longshotTitle") }}</span>
+      <span class="ls-banner-progress">
+        <template v-if="longshotHeight > 0">
+          {{ t("shot.longshotProgress", { n: longshotFrames, h: longshotHeight }) }}
+        </template>
+        <template v-else>{{ t("shot.longshotWaiting") }}</template>
+      </span>
+    </div>
 
     <!-- 圆角浮层（v1.2.2：投影开关已移除，只留圆角滑杆） -->
     <div v-if="box && activePanel === 'radius'" class="panel" :style="panelStyle" @pointerdown.stop>
@@ -423,6 +450,11 @@ let base: HTMLCanvasElement | null = null;
 
 let drag: Drag = null;
 let unlisten: (() => void) | null = null;
+// v1.3.4：长截图事件监听的解除句柄（onBeforeUnmount 统一清理）
+let unlistenLongshotProgress: (() => void) | null = null;
+let unlistenLongshotDone: (() => void) | null = null;
+let unlistenLongshotExited: (() => void) | null = null;
+let unlistenLongshotMode: (() => void) | null = null;
 
 /**
  * 最近一轮**已开启**的截图序号（v1.2.11 整改 0.2；取代原先的 `sessionStarted` 布尔值）。
@@ -1295,6 +1327,74 @@ const committing = ref(false);
 const pinning = ref(false);
 const commitError = ref("");
 
+// ===== v1.3.4：滚动截长图 =====
+// 进入长截图后遮罩窗已整体穿透（Rust 侧 set_ignore_cursor_events），
+// 本组件只剩纯展示横幅；完成/取消交互都在 longshot-ctl 控制浮窗。
+const longshotActive = ref(false);
+const longshotFrames = ref(0);
+const longshotHeight = ref(0);
+
+/** 进入长截图：选区换算物理像素交给 Rust（穿透 + 控制浮窗 + 采样线程一步到位） */
+async function startLongshot(): Promise<void> {
+  if (longshotActive.value || committing.value || pinning.value) return;
+  const currentMeta = meta.value;
+  const b = box.value;
+  if (!currentMeta || !b) {
+    commitError.value = t("shot.commitNotReady");
+    return;
+  }
+  const k = currentMeta.scale_factor || 1;
+  const px = Math.round(b.x * k);
+  const py = Math.round(b.y * k);
+  const pw = Math.max(1, Math.round(b.w * k));
+  const ph = Math.max(1, Math.round(b.h * k));
+  commitError.value = "";
+  try {
+    await screenshot.beginLongshot(currentMeta.seq, px, py, pw, ph);
+    longshotActive.value = true;
+    longshotFrames.value = 0;
+    longshotHeight.value = 0;
+  } catch (err) {
+    commitError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** 取消长截图（回到截图编辑状态，不动截图会话） */
+async function exitLongshot(): Promise<void> {
+  if (!longshotActive.value) return;
+  try {
+    await screenshot.exitLongshot();
+    // 遮罩窗恢复交互由 Rust 收尾统一解除；这里立即恢复 UI，不等事件
+    longshotActive.value = false;
+  } catch (err) {
+    commitError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** longshot-done：拉取结果并走既有提交管线（剪贴板 / 归档 / 遮罩收尾全复用） */
+async function onLongshotDone(payload: { seq: number; reason: string }): Promise<void> {
+  const currentMeta = meta.value;
+  const myGen = sessionGeneration;
+  if (!currentMeta || payload.seq !== currentMeta.seq) return;
+  const isCurrent = () => myGen === sessionGeneration && meta.value === currentMeta;
+  longshotActive.value = false;
+  committing.value = true;
+  commitError.value = "";
+  try {
+    const png = await screenshot.takeLongshotResult();
+    if (!isCurrent()) return;
+    await screenshot.commit({ captureSeq: currentMeta.seq, pngBase64: png, copy: true, save: autoSave.value });
+  } catch (err) {
+    if (isCurrent()) commitError.value = err instanceof Error ? err.message : String(err);
+    return;
+  } finally {
+    if (isCurrent()) committing.value = false;
+  }
+  if (!isCurrent()) return;
+  endSession();
+  reset();
+}
+
 async function commit(copy: boolean, save: boolean) {
   if (committing.value || pinning.value) return;
   const currentMeta = meta.value;
@@ -1376,6 +1476,11 @@ function reset() {
   draft.value = null;
   tool.value = "none";
   activePanel.value = null;
+  // v1.3.4：新截图会打断旧长截图（后端 begin_capture 已置 discard 自清），
+  // 前端 UI 状态一并复位，避免横幅残留到新一轮。
+  longshotActive.value = false;
+  longshotFrames.value = 0;
+  longshotHeight.value = 0;
   textEdit.value = null;
   textValue.value = "";
   textDragIndex.value = -1;
@@ -1408,6 +1513,12 @@ function onKey(e: KeyboardEvent) {
   if ((tag === "TEXTAREA" || tag === "INPUT") && e.key !== "Escape") return;
   if (e.key === "Escape") {
     e.preventDefault();
+    // v1.3.4：长截图进行中 Esc = 取消长截图回编辑（穿透时键盘一般不落在遮罩窗，
+    // 这条是 focus 恰好还在遮罩窗时的兜底；常规路径走控制浮窗）
+    if (longshotActive.value) {
+      void exitLongshot();
+      return;
+    }
     if (activePanel.value) {
       activePanel.value = null;
       return;
@@ -1419,6 +1530,7 @@ function onKey(e: KeyboardEvent) {
     void cancel();
   } else if (e.key === "Enter") {
     e.preventDefault();
+    if (longshotActive.value) return;
     if (box.value && !committing.value) void commit(true, autoSave.value);
   } else if ((e.key === "a" || e.key === "A") && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
@@ -1525,6 +1637,26 @@ onMounted(async () => {
     if (taken) await startSession(taken);
   });
 
+  // v1.3.4：长截图事件三件套（进度 / 出图 / 取消回编辑）
+  unlistenLongshotProgress = await listen<{ seq: number; frames: number; height: number }>(
+    "longshot-progress",
+    (ev) => {
+      if (!longshotActive.value) return;
+      longshotFrames.value = ev.payload.frames ?? 0;
+      longshotHeight.value = ev.payload.height ?? 0;
+    },
+  );
+  unlistenLongshotDone = await listen<{ seq: number; reason: string }>("longshot-done", (ev) => {
+    void onLongshotDone(ev.payload);
+  });
+  unlistenLongshotExited = await listen<{ seq: number }>("longshot-exited", () => {
+    longshotActive.value = false;
+  });
+  // 后端在限制闸触顶 / 会话被打断时也会下发 mode=false（防御性兜底）
+  unlistenLongshotMode = await listen<{ seq: number; active: boolean }>("longshot-mode", (ev) => {
+    if (!ev.payload.active) longshotActive.value = false;
+  });
+
   // 关键兜底：监听器注册完成之后，主动拉一次。
   // 若事件早于监听器（首次截图常态）→ 这里拿到载荷，正常开一轮；
   // 若事件已被上面的监听器消费 → 返回 null，不重复 reset。
@@ -1542,6 +1674,10 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", sync);
   window.removeEventListener("keydown", onKey);
   unlisten?.();
+  unlistenLongshotProgress?.();
+  unlistenLongshotDone?.();
+  unlistenLongshotExited?.();
+  unlistenLongshotMode?.();
   if (redrawRaf) cancelAnimationFrame(redrawRaf);
   redrawRaf = 0;
   scratch = null;
@@ -1679,6 +1815,32 @@ onBeforeUnmount(() => {
   font-size: 13px;
   line-height: 1.5;
   pointer-events: auto;
+}
+/* v1.3.4：长截图进行中横幅（穿透模式下唯一的遮罩窗 UI，纯展示） */
+.ls-banner {
+  position: fixed;
+  left: 50%;
+  top: 20px;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(23, 23, 28, 0.88);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+  user-select: none;
+}
+.ls-banner-title {
+  font-weight: 600;
+}
+.ls-banner-progress {
+  color: rgba(255, 255, 255, 0.75);
+  font-variant-numeric: tabular-nums;
 }
 .style-bar {
   height: 34px;

@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "longshot",
+  "description": "滚动截长图控制浮窗能力集（v1.3.4）：仅 longshot-ctl 窗口生效；完成/取消走 Rust 自定义命令，前端保留事件监听与原生关闭兜底",
+  "windows": ["longshot-ctl"],
+  "permissions": [
+    "core:default",
+    "log:default",
+    "core:event:allow-listen",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close"
+  ]
+}

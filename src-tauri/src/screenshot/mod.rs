@@ -127,6 +127,10 @@ pub(crate) mod macos_sck;
 /// 不写入截图历史、不落库、不写剪贴板；建窗 / 关闭 / 屏外回落细节见 `pin.rs` 模块头。
 pub mod pin;
 
+/// 滚动截长图（v1.3.4 重启版）：手动滚动 + 后台采样行哈希拼接 + 控制浮窗。
+/// 旧 v1.1.1 版三条死因与本版对策见 `longshot.rs` 模块头（重启合同）。
+pub mod longshot;
+
 /// 全局光标坐标（v1.2.0 多屏截图「鼠标在哪截哪屏」的坐标源）。平台原生坐标。
 mod cursor;
 
@@ -384,7 +388,8 @@ fn default_file_name() -> String {
 // v0.8.0 初版曾在此用 SDF 做圆角+投影（`compose_export` / `sd_rounded_box`），
 // 因「预览一套、导出另一套」的偏差风险已删除。
 
-fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
+/// v1.3.4：`pub(crate)` —— 长截图采样线程收尾出图复用同一编码口径。
+pub(crate) fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
     PngEncoder::new(&mut buf)
         .write_image(
@@ -681,6 +686,17 @@ async fn begin_capture_with_session(
     app: &AppHandle,
     state: &ScreenshotState,
 ) -> Result<(), String> {
+    // v1.3.4：长截图进行中再按截图快捷键 → 自动退出长截图（停采样、恢复遮罩交互、
+    // 关控制浮窗），随后照常开始新截图。静默处理，不打断用户。
+    {
+        let app_state = app.try_state::<std::sync::Arc<crate::AppState>>();
+        if let Some(st) = app_state {
+            if let Some(session) = st.longshot.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                session.stop.store(true, std::sync::atomic::Ordering::Release);
+                session.discard.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
     let cfg = state
         .config
         .lock()
@@ -998,7 +1014,8 @@ pub struct CaptureReadyPayload {
 /// `CGDisplay::main().pixels_high()` —— **物理像素**。它用物理像素量纲去减我们传入的
 /// y，传入的也必须是物理像素这一量纲，反推才成立。传入逻辑点会在 Retina 主屏上
 /// 让翻转量错一倍（`pixels_high` 是逻辑高的 2倍）。
-fn capture_with_xcap() -> Result<(RgbaImage, i32, i32, i32, i32, f64), String> {
+/// v1.3.4：`pub(crate)` —— 长截图（`longshot.rs`）begin 基准帧与采样帧源同管线复用。
+pub(crate) fn capture_with_xcap() -> Result<(RgbaImage, i32, i32, i32, i32, f64), String> {
     let monitors = xcap::Monitor::all().map_err(|e| format!("枚举显示器失败: {e}"))?;
     if monitors.is_empty() {
         return Err("未找到可用显示器".into());
