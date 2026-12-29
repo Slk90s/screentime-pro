@@ -14,7 +14,11 @@
 -->
 <template>
   <!-- 纯 CSS 日历选择器，无需第三方依赖 -->
-  <div class="date-picker-overlay" v-if="visible" @click.self="$emit('close')" @keydown.esc="$emit('close')">
+  <!-- v1.3.3：Teleport 到 body —— 全屏遮罩是 fixed 定位，若渲染在有 transform/filter/
+       裁剪的祖先（Dashboard/Trends 卡片等）内会被困在局部；与 Modal 同款修复。
+       CSS 变量在 :root、样式 scoped 属性选择器，均不受 Teleport 影响。 -->
+  <Teleport to="body">
+    <div class="date-picker-overlay" v-if="visible" @click.self="$emit('close')" @keydown.esc="$emit('close')">
     <div class="date-picker" role="dialog" aria-modal="true" :aria-label="dpTitle">
       <!-- 头部：日期模式切月 / 月份模式切年 -->
       <header class="dp-header">
@@ -105,6 +109,7 @@
       </footer>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
